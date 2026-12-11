@@ -19,7 +19,6 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
-  type WheelEvent,
 } from 'react';
 import { assetPath } from '../../utils/assetPath';
 import { ChapterImage, preloadChapterImage } from './ChapterImage';
@@ -32,12 +31,10 @@ import {
   getImageAspect,
   NODE_DIRECTIONS,
   NODE_LAYOUT,
-  PX_PER_MM,
   type ChapterConfig,
   type ChapterId,
-  type NodeDirection,
 } from './infiniteNodeMapModel';
-import { DEFAULT_PROTOTYPE_SETTINGS, type PrototypeSettings } from './infiniteNodeMapSettings';
+import type { PrototypeSettings } from './infiniteNodeMapSettings';
 import styles from './InfiniteNodeMapPrototype.module.css';
 
 export const INTRO_DESIGN_VIEWPORT = { width: 1920, height: 1080 };
@@ -55,10 +52,11 @@ const INTRO_CHAPTER_DWELL_MS = 460;
 const INTRO_DWELL_DRIFT = 16;
 const INTRO_READING_PAN_SECONDS = 0.68;
 const INTRO_RETURN_PAN_SECONDS = 0.52;
+const INTRO_WHEEL_PAN_SECONDS = 0.18;
 const INTRO_READING_GAP = 28;
-const INTRO_READING_TOP_INSET = 32;
-const INTRO_MIN_READING_WIDTH = 520;
-const INTRO_MAX_READING_WIDTH = 1160;
+const INTRO_READING_INSET = 20;
+// Leave the opening manifesto header in the center of the upper margin.
+const INTRO_ALPHABET_COPY_X_OFFSET = -330;
 const POINTER_DEAD_ZONE = 16;
 const TITLE_TURN_SPRING = { stiffness: 210, damping: 23, mass: 0.72 };
 const REFERENCE_TITLE_SCALE = NODE_LAYOUT.titleScale * 1.75 * 1.58;
@@ -78,46 +76,63 @@ const NO_PAN = { x: 0, y: 0 };
 
 type Point = { x: number; y: number };
 type Viewport = { width: number; height: number };
-type IntroTransition = { delay: number; exit: Point };
 type ChapterDwell = { chapter: ChapterId; point: Point | null; timer: number };
+type ReadingSide = 'above' | 'left' | 'right';
+type ReadingPlacement = { anchor: Point; side: ReadingSide };
 type IntroReading = { chapter: ChapterId; ready: boolean };
 
 const introVariants: Variants = {
-  hidden: { x: 0, y: 0, opacity: 0 },
-  shown: ({ delay }: IntroTransition) => ({
-    x: 0,
-    y: 0,
+  hidden: { opacity: 0 },
+  shown: (delay: number) => ({
     opacity: 1,
     transition: { delay, duration: TITLE_FADE, ease: 'easeOut' },
   }),
-  away: ({ exit }: IntroTransition) => ({
-    x: exit.x,
-    y: exit.y,
-    opacity: 0,
-    transition: {
-      duration: EXIT_DURATION,
-      ease: [0.45, 0.08, 0.66, 0.93],
-      opacity: { duration: 0.18, delay: EXIT_DURATION - 0.18 },
-    },
-  }),
 };
 
-function getExitTranslation(direction: NodeDirection, viewport: Viewport, scale: number): Point {
-  const { x, y } = FRAME.edges[direction].normal;
-  const distance = Math.min(
-    (viewport.width / scale + INTRO_DESIGN_VIEWPORT.width) / (2 * Math.abs(x)),
-    (viewport.height / scale + INTRO_DESIGN_VIEWPORT.height) / (2 * Math.abs(y)),
-  );
-  return { x: x * distance, y: y * distance };
-}
+function getReadingAnchor(center: Point, size: Point, pose: DOMMatrixReadOnly, copy: Point, side: ReadingSide): Point {
+  const above = side === 'above';
+  const outward = side === 'left' ? -1 : 1;
+  const halfWidth = size.x / 2;
+  const halfHeight = size.y / 2;
+  const corners = [
+    { x: -halfWidth, y: -halfHeight }, { x: halfWidth, y: -halfHeight },
+    { x: halfWidth, y: halfHeight }, { x: -halfWidth, y: halfHeight },
+  ].map(({ x, y }) => {
+    const rotatedX = x * pose.a + y * pose.c;
+    const rotatedY = x * pose.b + y * pose.d;
+    return above ? { outward: -rotatedY, across: rotatedX } : { outward: rotatedX * outward, across: rotatedY };
+  });
+  const preferredAcross = above ? INTRO_ALPHABET_COPY_X_OFFSET : 0;
+  const maxOutward = (above ? STAGE_CENTER.y - copy.y : STAGE_CENTER.x - copy.x) - INTRO_READING_INSET;
+  let edge = Math.max(...corners.map((corner) => corner.outward)) + INTRO_READING_GAP;
+  let across = preferredAcross;
 
-function getReadingWidth(chapter: ChapterId, artworkWidth: number, settings: PrototypeSettings) {
-  const widthKey = `${chapter}ManifestoWidthMM` as const;
-  const widthAdjustment = (settings[widthKey] - DEFAULT_PROTOTYPE_SETTINGS[widthKey]) * PX_PER_MM;
-  const textLength = Math.max(settings[`${chapter}ManifestoZh`].length * 2, settings[`${chapter}ManifestoEn`].length);
-  const textWidth = INTRO_MIN_READING_WIDTH + Math.max(0, textLength - 270) * 1.2;
-  return Math.min(INTRO_MAX_READING_WIDTH, Math.max(INTRO_MIN_READING_WIDTH,
-    Math.max(artworkWidth * 0.94, textWidth) + widthAdjustment));
+  if (edge > maxOutward && maxOutward > 0) {
+    // For a diagonal title, only the corner that reaches the copy's column needs clearance.
+    const columnStart = maxOutward - INTRO_READING_GAP;
+    const occupied = corners.flatMap((corner, index) => {
+      const next = corners[(index + 1) % corners.length];
+      const points = corner.outward >= columnStart ? [corner.across] : [];
+      if ((corner.outward >= columnStart) !== (next.outward >= columnStart)) {
+        const progress = (columnStart - corner.outward) / (next.outward - corner.outward);
+        points.push(corner.across + (next.across - corner.across) * progress);
+      }
+      return points;
+    });
+    const halfCopy = (above ? copy.x : copy.y) / 2;
+    const maxAcross = (above ? STAGE_CENTER.x : STAGE_CENTER.y) - INTRO_READING_INSET - halfCopy;
+    const clearBefore = Math.min(preferredAcross, Math.min(...occupied) - INTRO_READING_GAP - halfCopy);
+    const clearAfter = Math.max(preferredAcross, Math.max(...occupied) + INTRO_READING_GAP + halfCopy);
+    const closest = [clearBefore, clearAfter]
+      .filter((point) => Math.abs(point) <= maxAcross)
+      .sort((a, b) => Math.abs(a - preferredAcross) - Math.abs(b - preferredAcross))[0];
+    if (closest !== undefined) {
+      edge = maxOutward;
+      across = closest;
+    }
+  }
+
+  return above ? { x: center.x + across, y: center.y - edge } : { x: center.x + outward * edge, y: center.y + across };
 }
 
 export default function IntroScene({
@@ -143,15 +158,15 @@ export default function IntroScene({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const cursorRef = useRef<Point | null>(null);
   const dwellRef = useRef<ChapterDwell | null>(null);
-  const readingCopyRef = useRef<HTMLDivElement>(null);
-  const readingAreaEntered = useRef(false);
   const returningRef = useRef(false);
+  const wheelTargetRef = useRef<Point | null>(null);
   const pointerOnArtwork = useMotionValue<Point | null>(null);
   const { x: panX, y: panY, xPx, yPx, move: panTo } = useIntroPan();
   const [imagesReady, setImagesReady] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
   const [reading, setReading] = useState<IntroReading | null>(null);
-  const [readingCopyHeight, setReadingCopyHeight] = useState(0);
+  const [readingPlacements, setReadingPlacements] = useState<Partial<Record<ChapterId, ReadingPlacement>>>({});
+  const [returning, setReturning] = useState(false);
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const scale = Math.min(
     viewport.width / INTRO_DESIGN_VIEWPORT.width,
@@ -185,12 +200,6 @@ export default function IntroScene({
       ? artworkOrigin.y + FRAME.radius
       : 0;
   const artworkHeight = Math.max(INTRO_DESIGN_VIEWPORT.height, Math.ceil(artworkBottom + INTRO_BOTTOM_INSET));
-  const readingTitle = titles.find(({ edge }) => edge.chapter.id === reading?.chapter);
-  const readingWidth = readingTitle && getReadingWidth(readingTitle.edge.chapter.id, readingTitle.width, settings);
-  const readingGap = readingTitle ? Math.min(104, Math.max(22, INTRO_READING_GAP -
-    settings.chapterManifestoOffsetY - settings[`${readingTitle.edge.chapter.id}ManifestoOffsetY`])) : INTRO_READING_GAP;
-  const titleRoom = STAGE_CENTER.y - INTRO_READING_TOP_INSET - readingGap - readingCopyHeight;
-  const readingScale = readingTitle ? Math.min(1, titleRoom * 2 / readingTitle.height) : 1;
 
   const updatePointerOnArtwork = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -222,43 +231,71 @@ export default function IntroScene({
     dwellRef.current = null;
   }, []);
 
-  const dismissReading = useCallback((afterReturn?: () => void) => {
-    if (!reading || returningRef.current) return;
+  const dismissReading = useCallback(() => {
+    if (returningRef.current || (!reading && !panX.get() && !panY.get())) return;
     returningRef.current = true;
+    clearDwell();
+    wheelTargetRef.current = null;
     setReading(null);
+    setReturning(true);
     panTo(NO_PAN, INTRO_RETURN_PAN_SECONDS, () => {
       returningRef.current = false;
+      setReturning(false);
       updatePointerOnArtwork();
-      afterReturn?.();
     });
-  }, [panTo, reading, updatePointerOnArtwork]);
+  }, [clearDwell, panTo, panX, panY, reading, updatePointerOnArtwork]);
 
   useEffect(() => clearDwell, [clearDwell]);
 
   useLayoutEffect(() => {
     if (!starting) return;
     clearDwell();
+    wheelTargetRef.current = null;
     const scrollTop = scrollerRef.current?.scrollTop ?? 0;
-    panTo({ x: 0, y: STAGE_CENTER.y + scrollTop - rabbitHoleY }, EXIT_DURATION, onEnterPlay);
+    let frame = 0;
+    panTo({ x: 0, y: STAGE_CENTER.y + scrollTop - rabbitHoleY }, EXIT_DURATION, () => {
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(onEnterPlay);
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [clearDwell, onEnterPlay, panTo, rabbitHoleY, starting]);
 
   const readingChapter = reading?.chapter;
-  useLayoutEffect(() => {
-    const copy = readingCopyRef.current;
-    if (!readingChapter || !copy || starting) return;
-    const observer = new ResizeObserver(([entry]) => setReadingCopyHeight(entry.contentRect.height));
-    observer.observe(copy);
-    return () => observer.disconnect();
-  }, [readingChapter, starting]);
 
   useEffect(() => {
-    if (!reading || !isPresent) return;
+    if (!isPresent) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismissReading();
+      if (event.key === 'Escape' && !(event.target instanceof HTMLElement &&
+        event.target.closest('input, textarea, select, [contenteditable="true"]'))) dismissReading();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dismissReading, isPresent, reading]);
+  }, [dismissReading, isPresent]);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!isPresent || !scroller) return;
+
+    const browseCanvas = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      clearDwell();
+      if (!reading && !returningRef.current) return;
+      event.preventDefault();
+      if (!reading?.ready || returningRef.current) return;
+
+      const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1 / scale;
+      const dx = event.deltaX || (event.shiftKey ? event.deltaY : 0);
+      const dy = event.shiftKey ? 0 : event.deltaY;
+      const from = wheelTargetRef.current ?? { x: panX.get(), y: panY.get() };
+      const target = { x: from.x - dx * factor, y: from.y - dy * factor };
+      wheelTargetRef.current = target;
+      panTo(target, INTRO_WHEEL_PAN_SECONDS, updatePointerOnArtwork);
+    };
+
+    scroller.addEventListener('wheel', browseCanvas, { passive: false });
+    return () => scroller.removeEventListener('wheel', browseCanvas);
+  }, [clearDwell, isPresent, panTo, panX, panY, reading, scale, updatePointerOnArtwork]);
 
   const letterMotion = useIntroTitleLetters({
     sceneRef,
@@ -283,28 +320,13 @@ export default function IntroScene({
 
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse' && (phase !== 'scattered' || tiltRef.current)) return;
-      const previous = cursorRef.current;
-      const cursor = { x: event.clientX, y: event.clientY };
-      cursorRef.current = cursor;
-      if (reading?.ready) {
-        const title = sceneRef.current?.querySelector(`[data-intro-chapter="${reading.chapter}"] [data-intro-artwork]`);
-        const titleBounds = title?.getBoundingClientRect();
-        const copyBounds = readingCopyRef.current?.getBoundingClientRect();
-        if (titleBounds && copyBounds) {
-          const margin = INTRO_READING_GAP * scale;
-          const inReadingArea = ({ x, y }: Point) => x >= Math.min(titleBounds.left, copyBounds.left) - margin &&
-            x <= Math.max(titleBounds.right, copyBounds.right) + margin &&
-            y >= copyBounds.top - margin && y <= titleBounds.bottom + margin;
-          if (inReadingArea(cursor)) readingAreaEntered.current = true;
-          else if (readingAreaEntered.current || (previous && inReadingArea(previous))) dismissReading();
-        }
-      }
+      cursorRef.current = { x: event.clientX, y: event.clientY };
       updatePointerOnArtwork();
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     return () => window.removeEventListener('pointermove', onPointerMove);
-  }, [copyVisible, dismissReading, isPresent, phase, reading, scale, updatePointerOnArtwork]);
+  }, [copyVisible, isPresent, phase, updatePointerOnArtwork]);
 
   useEffect(() => {
     updatePointerOnArtwork();
@@ -324,7 +346,8 @@ export default function IntroScene({
   }, []);
 
   const pointAt = (chapter: ChapterId, point: Point | null) => {
-    if (!isPresent || !copyVisible || !showChapters || lettersActive || reading || returningRef.current) return;
+    if (!isPresent || !copyVisible || !showChapters || lettersActive || returningRef.current) return;
+    if (reading && (!reading.ready || reading.chapter === chapter)) return;
     const pending = dwellRef.current;
     if (pending?.chapter === chapter && (!point || !pending.point ||
       Math.hypot(point.x - pending.point.x, point.y - pending.point.y) < INTRO_DWELL_DRIFT)) return;
@@ -334,9 +357,16 @@ export default function IntroScene({
     if (!title) return;
     const timer = window.setTimeout(() => {
       dwellRef.current = null;
-      readingAreaEntered.current = false;
-      setMirrorOpen(false);
-      setReadingCopyHeight(0);
+      wheelTargetRef.current = null;
+      const artwork = sceneRef.current?.querySelector(`[data-intro-chapter="${chapter}"] [data-intro-artwork]`);
+      const copy = sceneRef.current?.querySelector<HTMLElement>(`[data-intro-description="${chapter}"]`);
+      if (!artwork || !copy) return;
+      const transform = getComputedStyle(artwork).transform;
+      const pose = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
+      const side = title.direction === 'up' ? 'above' : title.edge.normal.x > 0 ? 'right' : 'left';
+      const anchor = getReadingAnchor(title.center, { x: title.width, y: title.height }, pose,
+        { x: copy.offsetWidth, y: copy.offsetHeight }, side);
+      setReadingPlacements((previous) => ({ ...previous, [chapter]: { anchor, side } }));
       setReading({ chapter, ready: false });
       const scrollTop = scrollerRef.current?.scrollTop ?? 0;
       panTo({ x: STAGE_CENTER.x - title.center.x, y: STAGE_CENTER.y + scrollTop - title.center.y },
@@ -352,12 +382,12 @@ export default function IntroScene({
   const toggleMirror = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     clearDwell();
-    dismissReading();
     setMirrorOpen((open) => !open);
   };
 
   const toggleLetters = (event: MouseEvent<HTMLElement>) => {
     if (!isPresent || !copyVisible || !showChapters || returningRef.current || event.button !== 0) return;
+    if (reading && !reading.ready) return;
 
     const nativeEvent = event.nativeEvent as PointerEvent;
     const fromTouch = nativeEvent.pointerType === 'touch' ||
@@ -370,47 +400,28 @@ export default function IntroScene({
       updatePointerOnArtwork();
     }
     clearDwell();
-    if (reading) {
-      if (fromTouch) startTilt();
-      dismissReading(() => {
-        letterMotion.toggle(pointerOnArtwork.get() ?? STAGE_CENTER);
-      });
-      return;
-    }
+    wheelTargetRef.current = null;
+    setReading(null);
     const target = pointerOnArtwork.get() ?? {
-      x: STAGE_CENTER.x,
-      y: (scrollerRef.current?.scrollTop ?? 0) + STAGE_CENTER.y,
+      x: STAGE_CENTER.x - panX.get(),
+      y: (scrollerRef.current?.scrollTop ?? 0) + STAGE_CENTER.y - panY.get(),
     };
     if (letterMotion.toggle(target) && fromTouch) startTilt();
   };
 
   const scrollArtwork = () => {
     clearDwell();
-    dismissReading();
     updatePointerOnArtwork();
   };
 
-  const scrollThroughChrome = (event: WheelEvent<HTMLElement>) => {
-    const scroller = scrollerRef.current;
-    if (!isPresent || !scroller || event.ctrlKey || !event.deltaY) return;
-    const copy = readingCopyRef.current;
-    if (copy?.contains(event.target as Node) && copy.scrollHeight > copy.clientHeight) return;
-    clearDwell();
-    dismissReading();
-    if (scroller.contains(event.target as Node)) return;
-
-    const delta = event.deltaMode === 1 ? event.deltaY * 16
-      : event.deltaMode === 2 ? event.deltaY * scroller.clientHeight
-      : event.deltaY / scale;
-    scroller.scrollTop += delta;
-  };
-
-  const animation = starting ? 'away' : imagesReady ? 'shown' : 'hidden';
+  const animation = imagesReady ? 'shown' : 'hidden';
+  const followingPointer = isPresent && !reading && !returning;
   const stageStyle = {
     width: INTRO_DESIGN_VIEWPORT.width,
     height: INTRO_DESIGN_VIEWPORT.height,
     transform: `translate(-50%, -50%) scale(${scale})`,
     '--intro-stage-width': `${INTRO_DESIGN_VIEWPORT.width}px`,
+    '--intro-stage-height': `${INTRO_DESIGN_VIEWPORT.height}px`,
     '--intro-side-gutter': `${INTRO_SIDE_GUTTER}px`,
     '--intro-dot-size': `calc(var(--dot-size) * ${playReferenceScale})`,
   } as CSSProperties;
@@ -427,7 +438,6 @@ export default function IntroScene({
         data-intro-reading={readingChapter}
         data-intro-letter-phase={phase}
         onClick={toggleLetters}
-        onWheel={scrollThroughChrome}
       >
         <div
           ref={scrollerRef}
@@ -435,122 +445,135 @@ export default function IntroScene({
           data-intro-scroller
           onScroll={isPresent ? scrollArtwork : undefined}
           role="region"
-          aria-label="Five chapter titles"
+          aria-label="Introduction canvas"
           tabIndex={isPresent ? 0 : -1}
         >
           <motion.div
             className={styles.introArtworkField}
             style={{ height: artworkHeight, '--intro-pan-x': xPx, '--intro-pan-y': yPx } as MotionStyle}
           >
-            {settings.showPentagonGuide && (
-              <svg
-                className={styles.introGuide}
-                viewBox={`0 0 ${INTRO_DESIGN_VIEWPORT.width} ${artworkHeight}`}
-                aria-hidden="true"
-              >
-                <polygon points={FRAME.vertices.map(({ x, y }) => `${artworkOrigin.x + x},${artworkOrigin.y + y}`).join(' ')} />
-              </svg>
-            )}
+            <div className={styles.introCanvas} data-intro-canvas>
+              {settings.showPentagonGuide && (
+                <svg
+                  className={styles.introGuide}
+                  viewBox={`0 0 ${INTRO_DESIGN_VIEWPORT.width} ${artworkHeight}`}
+                  aria-hidden="true"
+                >
+                  <polygon points={FRAME.vertices.map(({ x, y }) => `${artworkOrigin.x + x},${artworkOrigin.y + y}`).join(' ')} />
+                </svg>
+              )}
 
-            {showDots && (
-              <>
-                <motion.img
-                  className={styles.introRabbitMirror}
-                  data-intro-rabbit-mirror={mirrorOpen && isPresent ? 'open' : 'closed'}
-                  src={assetPath('/Mirror.png')}
-                  alt=""
-                  draggable={false}
-                  style={{ left: STAGE_CENTER.x, top: rabbitHoleY, width: INTRO_MIRROR_WIDTH }}
-                  initial={false}
-                  animate={{ opacity: mirrorOpen && isPresent ? 1 : 0 }}
-                  transition={{ duration: 0.36, ease: 'easeOut' }}
-                />
-                <motion.button
-                  type="button"
-                  className={styles.introOrigin}
-                  data-intro-rabbit-hole
-                  aria-label="Rabbit hole mirror"
-                  aria-pressed={mirrorOpen}
-                  disabled={starting}
-                  style={{ left: STAGE_CENTER.x, top: rabbitHoleY }}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: TITLE_FADE, ease: 'easeOut' }}
-                  onClick={toggleMirror}
-                />
-              </>
-            )}
+              {showDots && (
+                <>
+                  <motion.img
+                    className={styles.introRabbitMirror}
+                    data-intro-rabbit-mirror={mirrorOpen ? 'open' : 'closed'}
+                    src={assetPath('/Mirror.png')}
+                    alt=""
+                    draggable={false}
+                    style={{ left: STAGE_CENTER.x, top: rabbitHoleY, width: INTRO_MIRROR_WIDTH }}
+                    initial={false}
+                    animate={{ opacity: mirrorOpen ? 1 : 0 }}
+                    transition={{ duration: 0.36, ease: 'easeOut' }}
+                  />
+                  <motion.button
+                    type="button"
+                    className={styles.introOrigin}
+                    data-intro-rabbit-hole
+                    aria-label="Rabbit hole mirror"
+                    aria-pressed={mirrorOpen}
+                    disabled={starting}
+                    style={{ left: STAGE_CENTER.x, top: rabbitHoleY }}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: TITLE_FADE, ease: 'easeOut' }}
+                    onClick={toggleMirror}
+                  />
+                </>
+              )}
 
-            {showChapters && titles.map(({ direction, edge, center, width, height }, index) => (
-              <motion.div
-                key={edge.chapter.id}
-                className={styles.introChapterMotion}
-                style={{ left: center.x, top: center.y, width, height }}
-                data-intro-chapter={edge.chapter.id}
-                data-intro-active={edge.chapter.id === readingChapter || undefined}
-                initial="hidden"
-                animate={animation}
-                variants={introVariants}
-                custom={{
-                  delay: TITLE_START + index * TITLE_STAGGER,
-                  exit: getExitTranslation(direction, viewport, scale),
-                }}
-              >
-                <IntroChapterTitle
-                  chapter={edge.chapter}
-                  center={center}
-                  width={width}
-                  height={height}
-                  lettersActive={lettersActive}
-                  pointer={pointerOnArtwork}
-                  interactive={copyVisible && isPresent && (!readingChapter || readingChapter === edge.chapter.id)}
-                  followingPointer={!reading}
-                  focusScale={edge.chapter.id === readingChapter ? readingScale : undefined}
-                  onPointAt={pointAt}
-                  onPointAway={pointAway}
+              {showChapters && titles.map(({ edge, center, width, height }, index) => (
+                <motion.div
+                  key={edge.chapter.id}
+                  className={styles.introChapterMotion}
+                  style={{ left: center.x, top: center.y, width, height }}
+                  data-intro-chapter={edge.chapter.id}
+                  initial="hidden"
+                  animate={animation}
+                  variants={introVariants}
+                  custom={TITLE_START + index * TITLE_STAGGER}
+                >
+                  <IntroChapterTitle
+                    chapter={edge.chapter}
+                    center={center}
+                    width={width}
+                    height={height}
+                    lettersActive={lettersActive}
+                    pointer={pointerOnArtwork}
+                    interactive={copyVisible && isPresent}
+                    followingPointer={followingPointer}
+                    onPointAt={pointAt}
+                    onPointAway={pointAway}
+                  />
+                </motion.div>
+              ))}
+
+              {showChapters && titles.map(({ edge }) => (
+                <IntroChapterDescription
+                  key={edge.chapter.id}
+                  chapter={edge.chapter.id}
+                  placement={readingPlacements[edge.chapter.id]}
+                  ready={Boolean(!lettersActive && reading?.ready && readingChapter === edge.chapter.id)}
+                  settings={settings}
                 />
-              </motion.div>
-            ))}
+              ))}
+
+              <IntroChrome
+                settings={settings}
+                animation={animation}
+                interactive={copyVisible && isPresent}
+                onReveal={() => setCopyVisible(true)}
+              />
+            </div>
           </motion.div>
-        </div>
-
-        <div className={styles.introCopyLayer}>
-          {showChapters && readingTitle && readingWidth && readingChapter && (
-            <motion.div
-              className={styles.introDescription}
-              ref={readingCopyRef}
-              data-intro-description={readingChapter}
-              data-intro-description-ready={reading?.ready && isPresent || undefined}
-              inert={!reading?.ready || starting}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: reading?.ready && isPresent ? 1 : 0 }}
-              transition={{ duration: 0.24, ease: 'easeOut' }}
-              style={{
-                width: readingWidth,
-                bottom: STAGE_CENTER.y + readingTitle.height * readingScale / 2 + readingGap,
-                left: STAGE_CENTER.x + settings.chapterManifestoOffsetX + settings[`${readingChapter}ManifestoOffsetX`],
-              }}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <span className={styles.manifestoChinese} data-typo-scope={`intro.manifesto.${readingChapter}.zh`}>
-                {settings[`${readingChapter}ManifestoZh`]}
-              </span>
-              <span className={styles.manifestoEnglish} data-typo-scope={`intro.manifesto.${readingChapter}.en`}>
-                {settings[`${readingChapter}ManifestoEn`]}
-              </span>
-            </motion.div>
-          )}
-
-          <IntroChrome
-            settings={settings}
-            animation={animation}
-            interactive={copyVisible && isPresent && !reading}
-            exitFor={(direction) => getExitTranslation(direction, viewport, scale)}
-            onReveal={() => setCopyVisible(true)}
-          />
         </div>
       </section>
     </MotionConfig>
+  );
+}
+
+function IntroChapterDescription({ chapter, placement, ready, settings }: {
+  chapter: ChapterId;
+  placement?: ReadingPlacement;
+  ready: boolean;
+  settings: PrototypeSettings;
+}) {
+  const anchor = placement?.anchor ?? NO_PAN;
+
+  return (
+    <motion.div
+      className={styles.introDescription}
+      data-intro-description={chapter}
+      data-intro-description-side={placement?.side}
+      data-intro-description-ready={ready || undefined}
+      inert={!ready}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: ready ? 1 : 0 }}
+      transition={{ duration: 0.24, ease: 'easeOut' }}
+      style={{
+        width: `${settings[`${chapter}ManifestoWidthMM`]}mm`,
+        left: anchor.x + settings.chapterManifestoOffsetX + settings[`${chapter}ManifestoOffsetX`],
+        top: anchor.y + settings.chapterManifestoOffsetY + settings[`${chapter}ManifestoOffsetY`],
+      }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <span className={styles.manifestoChinese} data-typo-scope={`intro.manifesto.${chapter}.zh`}>
+        {settings[`${chapter}ManifestoZh`]}
+      </span>
+      <span className={styles.manifestoEnglish} data-typo-scope={`intro.manifesto.${chapter}.en`}>
+        {settings[`${chapter}ManifestoEn`]}
+      </span>
+    </motion.div>
   );
 }
 
@@ -563,7 +586,6 @@ function IntroChapterTitle({
   pointer,
   interactive,
   followingPointer,
-  focusScale,
   onPointAt,
   onPointAway,
 }: {
@@ -575,7 +597,6 @@ function IntroChapterTitle({
   pointer: MotionValue<Point | null>;
   interactive: boolean;
   followingPointer: boolean;
-  focusScale?: number;
   onPointAt: (chapter: ChapterId, point: Point | null) => void;
   onPointAway: (chapter: ChapterId) => void;
 }) {
@@ -583,10 +604,9 @@ function IntroChapterTitle({
   const rotation = useSpring(targetAngle, TITLE_TURN_SPRING);
   const reducedMotion = useReducedMotion();
   const wasActive = useRef(false);
-  const focused = focusScale !== undefined;
 
   useLayoutEffect(() => {
-    if (lettersActive) {
+    if (lettersActive || !followingPointer) {
       const current = rotation.get();
       targetAngle.jump(current);
       rotation.jump(current);
@@ -595,11 +615,7 @@ function IntroChapterTitle({
       rotation.jump(0);
     }
     wasActive.current = lettersActive;
-  }, [lettersActive, rotation, targetAngle]);
-
-  useLayoutEffect(() => {
-    if (focused) targetAngle.set(360 * Math.round(rotation.get() / 360));
-  }, [focused, rotation, targetAngle]);
+  }, [followingPointer, lettersActive, rotation, targetAngle]);
 
   useMotionValueEvent(pointer, 'change', (position) => {
     if (!position || !interactive || !followingPointer || reducedMotion || lettersActive) return;
@@ -629,13 +645,7 @@ function IntroChapterTitle({
       onBlur={() => onPointAway(chapter.id)}
       aria-label={chapter.label}
     >
-      <motion.span
-        className={styles.introChapterArtwork}
-        data-intro-artwork
-        style={{ rotate: rotation }}
-        animate={{ scale: focusScale ?? 1 }}
-        transition={{ duration: 0.38, ease: 'easeInOut' }}
-      >
+      <motion.span className={styles.introChapterArtwork} data-intro-artwork style={{ rotate: rotation }}>
         <ChapterImage src={chapter.src} label={chapter.label} />
       </motion.span>
       <IntroTitleLetters chapter={chapter.id} width={width} height={height} />
@@ -647,69 +657,54 @@ function IntroChrome({
   settings,
   animation,
   interactive,
-  exitFor,
   onReveal,
 }: {
   settings: PrototypeSettings;
-  animation: 'hidden' | 'shown' | 'away';
+  animation: 'hidden' | 'shown';
   interactive: boolean;
-  exitFor: (direction: NodeDirection) => Point;
   onReveal: () => void;
 }) {
-  const props = {
-    className: styles.introChromeMotion,
-    initial: 'hidden',
-    animate: animation,
-    variants: introVariants,
-    inert: !interactive,
-    'data-intro-copy': '',
-  };
-
   return (
-    <>
-      <motion.div {...props} custom={{ delay: COPY_START, exit: exitFor('topLeft') }}>
-        <div className={styles.introInfo} tabIndex={0}>
-          <span className={`${styles.chromeEnglish} ${styles.infoLabel}`} data-typo-scope="intro.infoLabel">info</span>
-          <div className={styles.introInfoText} aria-hidden="true">
-            <p className={styles.infoChinese} data-typo-scope="intro.preface.zh">{settings.prefaceZh}</p>
-            <p className={styles.infoEnglish} data-typo-scope="intro.preface.en">{settings.prefaceEn}</p>
-          </div>
+    <motion.div
+      className={styles.introChrome}
+      initial="hidden"
+      animate={animation}
+      variants={introVariants}
+      custom={COPY_START}
+      inert={!interactive}
+      data-intro-copy
+      onAnimationComplete={(definition) => {
+        if (definition === 'shown') onReveal();
+      }}
+    >
+      <div className={styles.introInfo} tabIndex={0}>
+        <span className={`${styles.chromeEnglish} ${styles.infoLabel}`} data-typo-scope="intro.infoLabel">info</span>
+        <div className={styles.introInfoText} aria-hidden="true">
+          <p className={styles.infoChinese} data-typo-scope="intro.preface.zh">{settings.prefaceZh}</p>
+          <p className={styles.infoEnglish} data-typo-scope="intro.preface.en">{settings.prefaceEn}</p>
         </div>
-      </motion.div>
+      </div>
 
-      <motion.div {...props} custom={{ delay: COPY_START, exit: exitFor('up') }}>
-        <header className={styles.introTitle} tabIndex={0}>
-          <span className={styles.chromeChinese} data-typo-scope="intro.title.zh">镜中宣言</span>
-          <span className={styles.chromeEnglish} data-typo-scope="intro.title.en">Looking-Glass Manifesto</span>
-          <span className={styles.introTitleDetail} aria-hidden="true">
-            <span className={`${styles.chromeChinese} ${styles.introTitleDetailChinese}`} data-typo-scope="intro.titleText.zh">拟像从来都不是隐藏真理之物——隐藏了没有真理这回事的正是真理。拟像是真的。</span>
-            <span className={`${styles.chromeEnglish} ${styles.introTitleDetailEnglish}`} data-typo-scope="intro.titleText.en">The simulacrum is never what hides the truth - it is truth that hides the fact that there is none. The simulacrum is true.</span>
-          </span>
-        </header>
-      </motion.div>
+      <header className={styles.introTitle} tabIndex={0}>
+        <span className={styles.chromeChinese} data-typo-scope="intro.title.zh">镜中宣言</span>
+        <span className={styles.chromeEnglish} data-typo-scope="intro.title.en">Looking-Glass Manifesto</span>
+        <span className={styles.introTitleDetail} aria-hidden="true">
+          <span className={`${styles.chromeChinese} ${styles.introTitleDetailChinese}`} data-typo-scope="intro.titleText.zh">拟像从来都不是隐藏真理之物——隐藏了没有真理这回事的正是真理。拟像是真的。</span>
+          <span className={`${styles.chromeEnglish} ${styles.introTitleDetailEnglish}`} data-typo-scope="intro.titleText.en">The simulacrum is never what hides the truth - it is truth that hides the fact that there is none. The simulacrum is true.</span>
+        </span>
+      </header>
 
-      <motion.div {...props} custom={{ delay: COPY_START, exit: exitFor('bottomLeft') }}>
-        <footer className={styles.introCopyright}>
-          <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Meta-Data 2026</span>
-          <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Central Academy of Fine Arts</span>
-          <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Work by Nixuan Yang</span>
-          <span className={styles.chromeEnglish} data-typo-scope="intro.footer">© 2026 Nixuan Yang. All rights reserved.</span>
-        </footer>
-      </motion.div>
+      <footer className={styles.introCopyright}>
+        <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Meta-Data 2026</span>
+        <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Central Academy of Fine Arts</span>
+        <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Work by Nixuan Yang</span>
+        <span className={styles.chromeEnglish} data-typo-scope="intro.footer">© 2026 Nixuan Yang. All rights reserved.</span>
+      </footer>
 
-      <motion.div
-        {...props}
-        data-intro-hint
-        custom={{ delay: COPY_START, exit: exitFor('bottomRight') }}
-        onAnimationComplete={(definition) => {
-          if (definition === 'shown') onReveal();
-        }}
-      >
-        <div className={`${styles.modeHint} ${styles.introBreathingHint}`}>
-          <span className={styles.chromeChinese} data-typo-scope="intro.hint.zh">按空格开始游戏</span>
-          <span className={styles.chromeEnglish} data-typo-scope="intro.hint.en">Press Space to Begin</span>
-        </div>
-      </motion.div>
-    </>
+      <div className={`${styles.modeHint} ${styles.introBreathingHint}`}>
+        <span className={styles.chromeChinese} data-typo-scope="intro.hint.zh">按空格开始游戏</span>
+        <span className={styles.chromeEnglish} data-typo-scope="intro.hint.en">Press Space to Begin</span>
+      </div>
+    </motion.div>
   );
 }

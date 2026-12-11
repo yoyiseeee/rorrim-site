@@ -618,6 +618,23 @@
   background: #fff;
 }
 
+.introCanvas {
+  position: absolute;
+  inset: 0;
+  translate: var(--intro-pan-x, 0px) var(--intro-pan-y, 0px);
+  isolation: isolate;
+}
+
+.introCanvas::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  /* Keep an opaque backdrop under the difference layers throughout the pan. */
+  translate: calc(0px - var(--intro-pan-x, 0px)) calc(0px - var(--intro-pan-y, 0px));
+  pointer-events: none;
+}
+
 .introOrigin {
   position: absolute;
   width: calc(var(--intro-dot-size) * 0.875);
@@ -627,7 +644,6 @@
   clip-path: circle(50%);
   background: #fff;
   mix-blend-mode: difference;
-  translate: 0 var(--intro-pan-y, 0px);
   transform: translate(-50%, -50%);
   cursor: pointer;
   z-index: 5;
@@ -643,19 +659,18 @@
   display: block;
   height: auto;
   aspect-ratio: 806 / 1125;
-  translate: 0 var(--intro-pan-y, 0px);
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
 
 .introGuide {
   position: absolute;
+  z-index: 1;
   inset: 0;
   width: 100%;
   height: 100%;
   fill: none;
   stroke: rgba(254, 59, 31, 0.72);
-  translate: var(--intro-pan-x, 0px) var(--intro-pan-y, 0px);
   pointer-events: none;
 }
 
@@ -663,7 +678,6 @@
   position: absolute;
   z-index: 3;
   mix-blend-mode: difference;
-  translate: var(--intro-pan-x, 0px) var(--intro-pan-y, 0px);
 }
 
 .introChapterTitle {
@@ -679,7 +693,6 @@
   cursor: pointer;
   pointer-events: auto;
   transform: translate(-50%, -50%);
-  transition: opacity 200ms ease;
 }
 
 .introChapterArtwork {
@@ -719,44 +732,53 @@
   visibility: hidden;
 }
 
-.introScene[data-intro-reading] .introChapterMotion:not([data-intro-active]) .introChapterTitle {
-  opacity: 0;
-}
-
 .introChapterTitle:disabled,
 .introScene[data-intro-leaving] * {
   pointer-events: none;
 }
 
-.introCopyLayer {
+.introChrome {
   position: absolute;
-  inset: 0;
-  z-index: 6;
+  inset: 0 0 auto;
+  height: var(--intro-stage-height);
+  z-index: 7;
   color: #fff;
   mix-blend-mode: difference;
+  pointer-events: none;
 }
 
-.introChromeMotion {
+.introChrome .introInfo,
+.introChrome .introTitle,
+.introChrome .introCopyright,
+.introChrome .modeHint {
   position: absolute;
-  inset: 0;
-  z-index: 7;
-}
-
-.introScene[data-intro-reading] .introChromeMotion:not([data-intro-hint]) {
-  visibility: hidden;
 }
 
 .introDescription {
   position: absolute;
-  max-height: 280px;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
+  z-index: 6;
+  max-width: 410px;
+  padding: 6px 10px;
+  color: #fff;
+  mix-blend-mode: difference;
   font-size: var(--chapter-manifesto-text-size);
   line-height: 1.55;
   white-space: pre-wrap;
   text-wrap: pretty;
   overflow-wrap: anywhere;
-  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.introDescription[data-intro-description-side="above"] {
+  transform: translate(-50%, -100%);
+}
+
+.introDescription[data-intro-description-side="left"] {
+  transform: translate(-100%, -50%);
+}
+
+.introDescription[data-intro-description-side="right"] {
+  transform: translateY(-50%);
 }
 
 .introDescription[data-intro-description-ready] {

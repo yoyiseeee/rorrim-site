@@ -30,6 +30,8 @@ export function useIntroPan() {
         y.set(reducedMotion ? target.y : fromY + (target.y - fromY) * progress);
       },
       onComplete: () => {
+        x.set(target.x);
+        y.set(target.y);
         animation.current = null;
         onComplete?.();
       },
