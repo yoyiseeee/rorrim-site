@@ -12,7 +12,6 @@ export type PrototypeSettings = {
   chapterScale: number;
   safetyPadding: number;
   titleOpacity: number;
-  textDifferenceEnabled: boolean;
   prefaceTextWidthMM: number;
   alphabetManifestoWidthMM: number;
   noclippingManifestoWidthMM: number;
@@ -154,7 +153,6 @@ export const DEFAULT_PROTOTYPE_SETTINGS: PrototypeSettings = {
   chapterScale: 1,
   safetyPadding: 0,
   titleOpacity: 1,
-  textDifferenceEnabled: false,
   prefaceTextWidthMM: 130,
   alphabetManifestoWidthMM: 130,
   noclippingManifestoWidthMM: 130,
@@ -291,7 +289,6 @@ export const SETTING_RANGES: Record<keyof PrototypeSettings, { min: number; max:
   chapterScale: { min: 0.2, max: 1.6, step: 0.01 },
   safetyPadding: { min: 0, max: 220, step: 1 },
   titleOpacity: { min: 0, max: 1, step: 0.01 },
-  textDifferenceEnabled: null,
   prefaceTextWidthMM: { min: 40, max: 260, step: 1 },
   alphabetManifestoWidthMM: { min: 40, max: 260, step: 1 },
   noclippingManifestoWidthMM: { min: 40, max: 260, step: 1 },

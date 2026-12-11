@@ -96,12 +96,6 @@
   --intro-title-detail-english-offset-x: 0px;
   --intro-title-detail-english-offset-y: 0px;
   --chapter-manifesto-text-size: var(--ui-text-size);
-  --chapter-manifesto-offset-x: 0px;
-  --chapter-manifesto-offset-y: 0px;
-  --chapter-manifesto-current-offset-x: var(--chapter-manifesto-offset-x);
-  --chapter-manifesto-current-offset-y: var(--chapter-manifesto-offset-y);
-  --chapter-manifesto-current-width: 130mm;
-  --gate-half-height: 0px;
   --visual-shift-x: 0px;
   --visual-shift-y: 0px;
   --top-hud-text-size: var(--ui-text-size);
@@ -152,7 +146,7 @@
 .paused .pentagonPatchEdge,
 .paused .pentagonPatchCenterDot,
 .paused .chapterImage,
-.paused .introChapterImage,
+.paused .chapterGateImage,
 .paused .mirror,
 .paused .dot {
   filter: blur(28px);
@@ -165,52 +159,6 @@
   transform-origin: 0 0;
   will-change: transform;
   transition: filter 180ms ease;
-}
-
-.pentagonGuide {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.pentagonGuidePolygon {
-  fill: rgba(254, 59, 31, 0.035);
-  stroke: rgba(254, 59, 31, 0.72);
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
-}
-
-.pentagonGuideEdge {
-  stroke: rgba(0, 0, 0, 0.55);
-  stroke-width: 1.4;
-  vector-effect: non-scaling-stroke;
-}
-
-.pentagonGuideVertex {
-  fill: #000;
-}
-
-.pentagonGuideMidpoint {
-  fill: #fe3b1f;
-}
-
-.pentagonGuideCenter {
-  fill: #000;
-  stroke: #fe3b1f;
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
-}
-
-.pentagonGuideNormal {
-  stroke: #fe3b1f;
-  stroke-width: 2;
-  stroke-dasharray: 8 7;
-  vector-effect: non-scaling-stroke;
 }
 
 .pentagonPatch {
@@ -334,21 +282,6 @@
   z-index: 5;
 }
 
-.introDotButton {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--dot-size);
-  height: var(--dot-size);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  appearance: none;
-  cursor: pointer;
-  transform: translate(-50%, -50%);
-  z-index: 6;
-}
-
 .nodeDotButton {
   position: absolute;
   left: 0;
@@ -371,14 +304,6 @@
   transform: translate(-50%, -50%) scale(1.12);
 }
 
-.introDotButton .dot {
-  position: static;
-  display: block;
-  width: 100%;
-  height: 100%;
-  transform: none;
-}
-
 .nodeDotButton .dot {
   position: static;
   display: block;
@@ -389,10 +314,6 @@
 
 .snappedNode .dot {
   fill: #fe3b1f;
-}
-
-.introDotAnimated {
-  animation: introFadeIn 800ms ease both;
 }
 
 .introMirror {
@@ -426,14 +347,6 @@
   overflow: hidden;
   background: #fff;
   z-index: 1;
-}
-
-.introMirrorVideo {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transform: scaleX(-1);
 }
 
 .dimensionMirrorCanvas {
@@ -600,11 +513,6 @@
   margin: 0 0 16px;
 }
 
-.cameraSelectionPanel ol {
-  margin: 0 0 16px 20px;
-  padding: 0;
-}
-
 .cameraSelectionPanel select {
   width: 100%;
   margin: 0 0 16px;
@@ -675,137 +583,192 @@
   cursor: pointer;
 }
 
-.introGate {
+.introScene {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: #fff;
+  pointer-events: none;
+}
+
+.introScroller {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden auto;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  pointer-events: auto;
+}
+
+.introScene[data-intro-leaving] .introScroller {
+  overflow: hidden;
+}
+
+.introScroller::-webkit-scrollbar {
+  display: none;
+}
+
+.introArtworkField {
+  position: relative;
+  overflow: clip;
+  clip-path: inset(0 var(--intro-side-gutter));
+  background: #fff;
+}
+
+.introOrigin {
+  position: absolute;
+  width: calc(var(--intro-dot-size) * 0.875);
+  height: calc(var(--intro-dot-size) * 0.875);
+  padding: 0;
+  border: 0;
+  clip-path: circle(50%);
+  background: #fff;
+  mix-blend-mode: difference;
+  translate: 0 var(--intro-pan-y, 0px);
+  transform: translate(-50%, -50%);
   cursor: pointer;
+  z-index: 5;
+}
+
+.introOrigin:focus-visible {
+  box-shadow: inset 0 0 0 2px #a0a0a0;
+}
+
+.introRabbitMirror {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  height: auto;
+  aspect-ratio: 806 / 1125;
+  translate: 0 var(--intro-pan-y, 0px);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.introGuide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: rgba(254, 59, 31, 0.72);
+  translate: var(--intro-pan-x, 0px) var(--intro-pan-y, 0px);
+  pointer-events: none;
+}
+
+.introChapterMotion {
+  position: absolute;
+  z-index: 3;
+  mix-blend-mode: difference;
+  translate: var(--intro-pan-x, 0px) var(--intro-pan-y, 0px);
+}
+
+.introChapterTitle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   opacity: var(--title-opacity);
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+  transition: opacity 200ms ease;
 }
 
-.introGateAnimated {
-  animation: introFadeIn 400ms ease var(--intro-delay) both;
+.introChapterArtwork {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #fff;
+  pointer-events: none;
 }
 
-.introChapterImage {
+.introChapterArtwork img {
+  filter: brightness(0) invert(1);
+}
+
+.introChapterTitle:not(:disabled) .introChapterArtwork {
+  pointer-events: auto;
+}
+
+.introLetterLayer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: #fff;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.introScene[data-intro-letter-phase="scattered"] .introLetterLayer,
+.introScene[data-intro-letter-phase="returning"] .introLetterLayer {
+  visibility: visible;
+}
+
+.introScene[data-intro-letter-phase="scattered"] .introChapterArtwork,
+.introScene[data-intro-letter-phase="returning"] .introChapterArtwork {
+  visibility: hidden;
+}
+
+.introScene[data-intro-reading] .introChapterMotion:not([data-intro-active]) .introChapterTitle {
+  opacity: 0;
+}
+
+.introChapterTitle:disabled,
+.introScene[data-intro-leaving] * {
+  pointer-events: none;
+}
+
+.introCopyLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  color: #fff;
+  mix-blend-mode: difference;
+}
+
+.introChromeMotion {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+}
+
+.introScene[data-intro-reading] .introChromeMotion:not([data-intro-hint]) {
+  visibility: hidden;
+}
+
+.introDescription {
+  position: absolute;
+  max-height: 280px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  font-size: var(--chapter-manifesto-text-size);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  transform: translateX(-50%);
+}
+
+.introDescription[data-intro-description-ready] {
+  pointer-events: auto;
+}
+
+.chapterGateImage {
   grid-area: 1 / 1;
   display: block;
   width: 100%;
   transform: translate3d(var(--visual-shift-x), var(--visual-shift-y), 0);
   transition: opacity 260ms ease;
-}
-
-.introChapterHovered .introChapterImage {
-  opacity: 0;
-}
-
-.introFocusGate.introChapterHovered .introChapterImage {
-  opacity: 1;
-}
-
-.manifestoText {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--chapter-manifesto-current-width);
-  max-width: min(var(--chapter-manifesto-current-width), calc(100vw - 48px));
-  color: #000;
-  font-size: var(--chapter-manifesto-text-size);
-  line-height: 1.6;
-  opacity: 0;
-  pointer-events: none;
-  text-align: justify;
-  text-align-last: center;
-  transform: translate(
-    calc(-50% + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(-50% + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-  transition: opacity 260ms ease;
-  white-space: pre-wrap;
-}
-
-.introChapterHovered .manifestoText {
-  opacity: 1;
-}
-
-.dimensionManifestoText {
-  transform: translate(
-    calc(-50% + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(-50% - 70px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-}
-
-.introFocusGate .manifestoText {
-  transform: translate(
-    calc(-50% + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(-100% - var(--gate-half-height) - 28px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-  transition: opacity 420ms ease 120ms;
-}
-
-.noclippingFocusGate .manifestoText {
-  text-align: justify;
-  text-align-last: center;
-  transform: translate(
-    calc(var(--gate-half-width) + 80px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(-50% + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-  transition: opacity 420ms ease 120ms;
-}
-
-.noclippingFocusGate.introChapterHovered .manifestoText {
-  transform: translate(
-    calc(var(--gate-half-width) + 28px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(-50% + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-}
-
-.dimensionFocusGate .manifestoText {
-  text-align: justify;
-  text-align-last: center;
-  transform: translate(
-    calc(88px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(88px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-  transition: opacity 420ms ease 120ms;
-}
-
-.dimensionFocusGate.introChapterHovered .manifestoText {
-  transform: translate(
-    calc(32px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(32px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-}
-
-.paradoxFocusGate .manifestoText {
-  text-align: justify;
-  text-align-last: center;
-  transform: translate(
-    calc(-100% - 88px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(88px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-  transition: opacity 420ms ease 120ms;
-}
-
-.paradoxFocusGate.introChapterHovered .manifestoText {
-  transform: translate(
-    calc(-100% - 32px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(32px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-}
-
-.noiseFocusGate .manifestoText {
-  text-align: justify;
-  text-align-last: center;
-  transform: translate(
-    calc(-100% - 88px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(-100% - 88px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
-  transition: opacity 420ms ease 120ms;
-}
-
-.noiseFocusGate.introChapterHovered .manifestoText {
-  transform: translate(
-    calc(-100% - 32px + var(--visual-shift-x) + var(--chapter-manifesto-current-offset-x)),
-    calc(-100% - 32px + var(--visual-shift-y) + var(--chapter-manifesto-current-offset-y))
-  );
 }
 
 .manifestoChinese,
@@ -830,7 +793,6 @@
   z-index: 7;
   display: grid;
   gap: 2px;
-  color: #000;
   font-size: var(--ui-text-size);
   line-height: 1.25;
   text-align: center;
@@ -843,7 +805,6 @@
   left: calc(24px + var(--intro-info-offset-x));
   top: calc(24px + var(--intro-info-offset-y));
   z-index: 7;
-  color: #000;
   font-size: var(--intro-info-text-size);
   line-height: 1.25;
   text-align: left;
@@ -866,8 +827,7 @@
   left: var(--intro-preface-offset-x);
   top: calc(100% + 8px + var(--intro-preface-offset-y));
   width: var(--intro-preface-width);
-  max-width: min(var(--intro-preface-width), calc(100vw - 48px));
-  color: #000;
+  max-width: calc(var(--intro-stage-width) - 48px);
   font-size: var(--intro-preface-text-size);
   line-height: 1.55;
   opacity: 0;
@@ -878,11 +838,13 @@
   transition: opacity 220ms ease;
 }
 
-.introInfo:hover .infoLabel {
+.introInfo:hover .infoLabel,
+.introInfo:focus-visible .infoLabel {
   opacity: 0;
 }
 
-.introInfo:hover .introInfoText {
+.introInfo:hover .introInfoText,
+.introInfo:focus-visible .introInfoText {
   opacity: 1;
 }
 
@@ -914,13 +876,6 @@
   white-space: nowrap;
 }
 
-.textDifferenceEnabled .manifestoText,
-.textDifferenceEnabled .introInfoText {
-  color: #fff;
-  mix-blend-mode: difference;
-  isolation: isolate;
-}
-
 .introTitle {
   top: calc(24px + var(--intro-title-offset-y));
   font-size: var(--intro-title-text-size);
@@ -936,7 +891,6 @@
   z-index: 7;
   display: grid;
   gap: 2px;
-  color: #000;
   font-size: var(--intro-copyright-text-size);
   line-height: 1.25;
   pointer-events: none;
@@ -958,18 +912,8 @@
   animation: blockedHintFlash 920ms steps(1, end) both;
 }
 
-.introChromeAnimated {
-  animation: introFadeIn 420ms ease var(--intro-delay) both;
-}
-
 .introBreathingHint {
   animation: hintBreath 1050ms ease-in-out infinite;
-}
-
-.introBreathingHint.introChromeAnimated {
-  animation:
-    introFadeIn 420ms ease var(--intro-delay) both,
-    hintBreath 1050ms ease-in-out calc(var(--intro-delay) + 420ms) infinite;
 }
 
 .playIdleClock {
@@ -1030,7 +974,6 @@
   display: grid;
   gap: 2px;
   width: min(760px, calc(100vw - 64px));
-  color: #000;
   font-size: var(--intro-title-detail-text-size);
   line-height: 1.35;
   opacity: 0;
@@ -1040,7 +983,8 @@
   transition: opacity 220ms ease;
 }
 
-.introTitle:hover .introTitleDetail {
+.introTitle:hover .introTitleDetail,
+.introTitle:focus-visible .introTitleDetail {
   opacity: 1;
 }
 
@@ -1114,10 +1058,6 @@
   transition: opacity 360ms ease;
 }
 
-.chapterGate.introGate {
-  opacity: var(--title-opacity);
-}
-
 .revealingGate {
   animation: gateReveal 560ms ease var(--gate-reveal-delay, 0ms) both;
 }
@@ -1185,16 +1125,6 @@
   to {
     opacity: var(--dot-opacity);
     transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-@keyframes introFadeIn {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
   }
 }
 
@@ -2469,41 +2399,6 @@
   border-color: #fe3b1f;
   color: #fe3b1f;
   background: rgba(254, 59, 31, 0.06);
-}
-
-.typoColorGrid {
-  display: grid;
-  grid-template-columns: 76px 1fr;
-  align-items: center;
-  gap: 7px;
-}
-
-.typoColorButton {
-  position: relative;
-  padding: 2px 7px 2px 22px;
-  border: 1px solid rgba(0, 0, 0, 0.18);
-  background: rgba(255, 255, 255, 0.7);
-  color: rgba(0, 0, 0, 0.62);
-  font: inherit;
-  font-size: 10px;
-  cursor: pointer !important;
-}
-
-.typoColorButton::before {
-  content: "";
-  position: absolute;
-  left: 7px;
-  top: 50%;
-  width: 9px;
-  height: 9px;
-  border: 1px solid rgba(0, 0, 0, 0.22);
-  background: var(--typo-color-swatch);
-  transform: translateY(-50%);
-}
-
-.typoColorButtonActive {
-  border-color: #fe3b1f;
-  color: #fe3b1f;
 }
 
 .typoTextInput {

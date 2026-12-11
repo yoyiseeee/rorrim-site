@@ -1,11 +1,10 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import type { CSSProperties, ChangeEvent, PointerEvent } from 'react';
+import type { ChangeEvent, PointerEvent } from 'react';
 import styles from './InfiniteNodeMapPrototype.module.css';
 import {
   DEFAULT_TYPOGRAPHY_PRESET,
-  TYPOGRAPHY_COLOR_OPTIONS,
   TYPOGRAPHY_FONT_OPTIONS,
   TYPOGRAPHY_SCOPE_IDS,
   TYPOGRAPHY_SCOPE_GROUPS,
@@ -27,7 +26,6 @@ type PanelDrag = {
 };
 
 const DEFAULT_PANEL_POSITION = { x: 394, y: 18 };
-const DEFAULT_STROKE_COLOR = '#ffffff';
 
 export default function TypographyEnginePanel({
   preset,
@@ -76,14 +74,6 @@ export default function TypographyEnginePanel({
 
   const patchActiveScope = (patch: Partial<TypographyScopeSettings>) => {
     onPresetChange(updateTypographyScope(preset, preset.activeScopeId, patch));
-  };
-
-  const setActiveScopeInverseBlend = (inverseBlend: boolean) => {
-    patchActiveScope({
-      inverseBlend,
-      strokeWidthPx: inverseBlend ? 0 : activeScope.strokeWidthPx,
-      strokeColor: inverseBlend ? 'transparent' : activeScope.strokeColor,
-    });
   };
 
   const patchPreset = (patch: Partial<TypographyPreset>) => {
@@ -227,22 +217,6 @@ export default function TypographyEnginePanel({
 
       <details className={styles.devGroup} open>
         <summary className={styles.devSummary}>01 基础排版</summary>
-        <div className={styles.typoColorGrid}>
-          <span>颜色</span>
-          <div className={styles.typoRadioGroup}>
-            {TYPOGRAPHY_COLOR_OPTIONS.map((color) => (
-              <button
-                key={color.value}
-                type="button"
-                className={`${styles.typoColorButton}${activeScope.textColor === color.value ? ` ${styles.typoColorButtonActive}` : ''}`}
-                style={{ '--typo-color-swatch': color.value } as CSSProperties}
-                onClick={() => patchActiveScope({ inverseBlend: false, textColor: color.value })}
-              >
-                {color.label}
-              </button>
-            ))}
-          </div>
-        </div>
         <SelectRow
           label="字体"
           value={activeScope.fontFamily ?? 'inherit'}
@@ -277,52 +251,6 @@ export default function TypographyEnginePanel({
           value={activeScope.letterSpacingEm ?? 0} onChange={(value) => patchActiveScope({ letterSpacingEm: value })} />
         <RangeRow label="词距" unit="em" min={-0.5} max={2} step={0.01}
           value={activeScope.wordSpacingEm ?? 0} onChange={(value) => patchActiveScope({ wordSpacingEm: value })} />
-        <RangeRow label="白描边" unit="px" min={0} max={24} step={1}
-          value={activeScope.strokeWidthPx ?? 0} onChange={(value) => patchActiveScope({
-            inverseBlend: value > 0 ? false : activeScope.inverseBlend,
-            strokeWidthPx: value,
-            strokeColor: value > 0 ? DEFAULT_STROKE_COLOR : 'transparent',
-          })} />
-        <label className={styles.devToggle}>
-          <input
-            type="checkbox"
-            checked={Boolean(activeScope.inverseBlend)}
-            onChange={(event) => setActiveScopeInverseBlend(event.currentTarget.checked)}
-          />
-          <span>局部反差反色</span>
-        </label>
-        <div
-          aria-label="局部反差反色测试预览"
-          style={{
-            position: 'relative',
-            height: 44,
-            overflow: 'hidden',
-            background: 'linear-gradient(90deg, #ffffff 0 50%, #000000 50% 100%)',
-            border: '1px solid rgba(0,0,0,0.35)',
-          }}
-        >
-          <span
-            style={{
-              position: 'absolute',
-              left: '50%',
-              top: '50%',
-              color: activeScope.inverseBlend ? '#ffffff' : '#000000',
-              WebkitTextFillColor: activeScope.inverseBlend ? '#ffffff' : '#000000',
-              fontFamily: activeScope.fontFamily ?? 'inherit',
-              fontSize: 18,
-              fontWeight: 700,
-              letterSpacing: 0,
-              lineHeight: 1,
-              mixBlendMode: activeScope.inverseBlend ? 'difference' : 'normal',
-              textShadow: 'none',
-              WebkitTextStroke: '0 transparent',
-              transform: 'translate(-50%, -50%)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            反色测试 INVERSE TEST
-          </span>
-        </div>
       </details>
 
       <details className={styles.devGroup}>

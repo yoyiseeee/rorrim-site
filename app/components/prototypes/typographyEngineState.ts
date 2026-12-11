@@ -2,7 +2,6 @@
 
 export const TYPOGRAPHY_STORAGE_KEY = 'mirror.typography.v5';
 export const TYPOGRAPHY_RUNTIME_STYLE_ID = 'mirror-typography-runtime';
-export const TYPOGRAPHY_RED = '#fe3b1f';
 
 export const TYPOGRAPHY_SCOPE_IDS = [
   'intro.infoLabel',
@@ -54,10 +53,6 @@ export type TypographyScopeSettings = {
   punctuationHangingEm?: number;
   baselineShiftEm?: number;
   opacity?: number;
-  textColor?: string;
-  strokeColor?: string;
-  strokeWidthPx?: number;
-  inverseBlend?: boolean;
 };
 
 export type TypographyPreset = {
@@ -139,15 +134,8 @@ export const TYPOGRAPHY_FONT_OPTIONS = [
   { value: 'inherit', label: '继承' },
 ] as const;
 
-export const TYPOGRAPHY_COLOR_OPTIONS = [
-  { value: '#000000', label: '黑' },
-  { value: '#888580', label: '灰' },
-  { value: TYPOGRAPHY_RED, label: '红' },
-] as const;
-
 const BASE_FONT = TYPOGRAPHY_FONT_OPTIONS[0].value;
 const ZH_FONT = TYPOGRAPHY_FONT_OPTIONS[1].value;
-const WHITE_STROKE = '#ffffff';
 
 function scopeDefaults(overrides: Partial<TypographyScopeSettings>): TypographyScopeSettings {
   return {
@@ -173,20 +161,8 @@ function scopeDefaults(overrides: Partial<TypographyScopeSettings>): TypographyS
     punctuationHangingEm: 0,
     baselineShiftEm: 0,
     opacity: 1,
-    textColor: '#000000',
-    strokeColor: 'transparent',
-    strokeWidthPx: 0,
-    inverseBlend: false,
     ...overrides,
   };
-}
-
-function stroked(overrides: Partial<TypographyScopeSettings>): TypographyScopeSettings {
-  return scopeDefaults({
-    ...overrides,
-    strokeColor: overrides.strokeColor && overrides.strokeColor !== 'transparent' ? overrides.strokeColor : WHITE_STROKE,
-    strokeWidthPx: overrides.strokeWidthPx && overrides.strokeWidthPx > 0 ? overrides.strokeWidthPx : 4,
-  });
 }
 
 function zh(overrides: Partial<TypographyScopeSettings>): TypographyScopeSettings {
@@ -198,16 +174,16 @@ function zh(overrides: Partial<TypographyScopeSettings>): TypographyScopeSetting
 }
 
 function manifestoZh(): TypographyScopeSettings {
-  return stroked(zh({
+  return zh({
     fontSizePx: 16,
     lineHeight: 1.6,
     textAlign: 'justify',
     hangingPunctuation: true,
-  }));
+  });
 }
 
 function manifestoEn(): TypographyScopeSettings {
-  return stroked({
+  return scopeDefaults({
     fontSizePx: 16,
     lineHeight: 1.6,
     textAlign: 'justify',
@@ -220,38 +196,38 @@ export const DEFAULT_TYPOGRAPHY_PRESET: TypographyPreset = {
   activeScopeId: 'intro.title.zh',
   globalEnabled: true,
   scopes: {
-    'intro.infoLabel': stroked({
+    'intro.infoLabel': scopeDefaults({
       fontSizePx: 16,
       lineHeight: 1.25,
       textAlign: 'left',
     }),
-    'intro.title.zh': stroked(zh({
-      fontSizePx: 16,
-      lineHeight: 1.25,
-      textAlign: 'center',
-    })),
-    'intro.title.en': stroked({
+    'intro.title.zh': zh({
       fontSizePx: 16,
       lineHeight: 1.25,
       textAlign: 'center',
     }),
-    'intro.titleText.zh': stroked(zh({
+    'intro.title.en': scopeDefaults({
       fontSizePx: 16,
-      lineHeight: 1.35,
+      lineHeight: 1.25,
       textAlign: 'center',
-    })),
-    'intro.titleText.en': stroked({
+    }),
+    'intro.titleText.zh': zh({
       fontSizePx: 16,
       lineHeight: 1.35,
       textAlign: 'center',
     }),
-    'intro.preface.zh': stroked(zh({
+    'intro.titleText.en': scopeDefaults({
+      fontSizePx: 16,
+      lineHeight: 1.35,
+      textAlign: 'center',
+    }),
+    'intro.preface.zh': zh({
       fontSizePx: 16,
       lineHeight: 1.55,
       textAlign: 'justify',
       hangingPunctuation: true,
-    })),
-    'intro.preface.en': stroked({
+    }),
+    'intro.preface.en': scopeDefaults({
       fontSizePx: 16,
       lineHeight: 1.55,
       textAlign: 'justify',
@@ -266,18 +242,18 @@ export const DEFAULT_TYPOGRAPHY_PRESET: TypographyPreset = {
     'intro.manifesto.paradox.en': manifestoEn(),
     'intro.manifesto.noise.zh': manifestoZh(),
     'intro.manifesto.noise.en': manifestoEn(),
-    'intro.footer': stroked({
+    'intro.footer': scopeDefaults({
       fontSizePx: 11,
       lineHeight: 1.2,
       fontWeight: 500,
       textAlign: 'left',
     }),
-    'intro.hint.zh': stroked(zh({
+    'intro.hint.zh': zh({
       fontSizePx: 16,
       lineHeight: 1.25,
       textAlign: 'center',
-    })),
-    'intro.hint.en': stroked({
+    }),
+    'intro.hint.en': scopeDefaults({
       fontSizePx: 16,
       lineHeight: 1.25,
       textAlign: 'center',
@@ -300,7 +276,6 @@ const LIMITS = {
   punctuationHangingEm: [-1, 1],
   baselineShiftEm: [-2, 2],
   opacity: [0, 1],
-  strokeWidthPx: [0, 24],
 } as const;
 
 export function createTypographyPreset(overrides?: Partial<TypographyPreset>): TypographyPreset {
@@ -410,23 +385,6 @@ function buildScopeRules(settings: TypographyScopeSettings): string[] {
   if (settings.fontWeight !== undefined) lines.push(`  font-weight: ${settings.fontWeight} !important;`);
   if (settings.fontStyle) lines.push(`  font-style: ${settings.fontStyle} !important;`);
   if (settings.letterSpacingEm !== undefined) lines.push(`  letter-spacing: ${settings.letterSpacingEm}em !important;`);
-  if (settings.inverseBlend) {
-    lines.push('  color: #ffffff !important;');
-    lines.push('  -webkit-text-fill-color: #ffffff !important;');
-    lines.push('  mix-blend-mode: difference !important;');
-    lines.push('  filter: none !important;');
-    lines.push('  text-shadow: none !important;');
-    lines.push('  -webkit-text-stroke: 0 transparent !important;');
-    lines.push('  background: transparent !important;');
-  } else if (settings.textColor) {
-    lines.push(`  color: ${settings.textColor} !important;`);
-  }
-  if (!settings.inverseBlend && settings.strokeWidthPx !== undefined && settings.strokeWidthPx > 0 && settings.strokeColor && settings.strokeColor !== 'transparent') {
-    lines.push('  text-shadow: none !important;');
-    lines.push(`  -webkit-text-stroke: ${settings.strokeWidthPx}px ${settings.strokeColor} !important;`);
-    lines.push('  paint-order: stroke fill !important;');
-    lines.push('  overflow: visible !important;');
-  }
 
   const wordSpacing = (settings.wordSpacingEm ?? 0) + (settings.zhEnSpacingEm ?? 0);
   if (wordSpacing !== 0) lines.push(`  word-spacing: ${wordSpacing}em !important;`);
@@ -465,7 +423,7 @@ function buildTransform(settings: TypographyScopeSettings): string {
 
 function normalizeScopeSettings(input: unknown, fallback: TypographyScopeSettings): TypographyScopeSettings {
   const record = isRecord(input) ? input : {};
-  const normalized: TypographyScopeSettings = {
+  return {
     enabled: typeof record.enabled === 'boolean' ? record.enabled : fallback.enabled,
     fontFamily: typeof record.fontFamily === 'string' ? record.fontFamily : fallback.fontFamily,
     fontSizePx: clampNumber(record.fontSizePx, fallback.fontSizePx, LIMITS.fontSizePx),
@@ -488,16 +446,7 @@ function normalizeScopeSettings(input: unknown, fallback: TypographyScopeSetting
     punctuationHangingEm: clampNumber(record.punctuationHangingEm, fallback.punctuationHangingEm, LIMITS.punctuationHangingEm),
     baselineShiftEm: clampNumber(record.baselineShiftEm, fallback.baselineShiftEm, LIMITS.baselineShiftEm),
     opacity: clampNumber(record.opacity, fallback.opacity, LIMITS.opacity),
-    textColor: typeof record.textColor === 'string' ? record.textColor : fallback.textColor,
-    strokeColor: typeof record.strokeColor === 'string' ? record.strokeColor : fallback.strokeColor,
-    strokeWidthPx: clampNumber(record.strokeWidthPx, fallback.strokeWidthPx, LIMITS.strokeWidthPx),
-    inverseBlend: typeof record.inverseBlend === 'boolean' ? record.inverseBlend : fallback.inverseBlend,
   };
-  if (normalized.inverseBlend) {
-    normalized.strokeColor = 'transparent';
-    normalized.strokeWidthPx = 0;
-  }
-  return normalized;
 }
 
 function failParse(message: string, source: TypographyParseResult['source']): TypographyParseResult {

@@ -4,6 +4,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ChapterImage, preloadChapterImage } from './ChapterImage';
+import IntroScene, { INTRO_DESIGN_VIEWPORT } from './IntroScene';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import MetadataGalleryExperience from './MetadataGalleryExperience';
 import NoiseChapter, { preloadNoiseEruptionImages } from '../chapters/NoiseChapter';
@@ -46,7 +48,6 @@ import {
   CHAPTER_VISUAL_WIDTH,
   getImageAspect,
   getNodePhase,
-  getPentagonChapterPosition,
   getPentagonTargetPosition,
   getTargetCoord,
   NODE_DIRECTIONS,
@@ -110,24 +111,11 @@ const HIDDEN_CURSOR_CLICK_MOVE_LIMIT = 3;
 const HIDDEN_CURSOR_CLICK_TIME_LIMIT_MS = 220;
 const HIDDEN_CURSOR_CLICK_SPEED_LIMIT = 0.018;
 const RELEASE_PROJECTION_MS = 180;
-const INTRO_DOT_DURATION_MS = 800;
-const INTRO_TITLE_STAGGER_MS = 250;
-const INTRO_TITLE_FADE_MS = 400;
-const INTRO_CHROME_FADE_MS = 420;
-const INTRO_SEQUENCE_MS = INTRO_DOT_DURATION_MS + INTRO_TITLE_STAGGER_MS * 4 + INTRO_TITLE_FADE_MS + INTRO_CHROME_FADE_MS;
-const INTRO_MAP_OFFSET_Y = 300;
-const INTRO_MIRROR_AXIS_OFFSET_Y = 30;
-const INTRO_SCROLL_SPEED = 0.85;
-const INTRO_SCROLL_EXTRA_Y = 800;
-const INTRO_CHAPTER_SCALE = 1.75;
-const INTRO_RESTORED_VISUAL_SCALE = 1.58;
-const INTRO_ALPHABET_DWELL_MS = 300;
-const INTRO_ALPHABET_PREVIEW_PROGRESS = 0.74;
-const INTRO_ALPHABET_PROGRESS_EASE = 0.075;
+const MAP_FOCUS_OFFSET_Y = 300;
+const CHAPTER_GATE_SCALE = 1.75;
 const CHAPTER_PORTAL_FADE_IN_MS = 1400;
 const CHAPTER_PORTAL_FADE_OUT_MS = 1600;
 const CHAPTER_PORTAL_UNMOUNT_BUFFER_MS = 120;
-const EXTRA_INTRO_FOCUS_CHAPTERS = ['dimension', 'paradox', 'noise'] as const satisfies readonly ChapterId[];
 const NOISE_AUDIO_SRC = assetPath('/audio/ikea-exit-music.m4a');
 const NOISE_AUDIO_TIME_KEY = 'mirror-site:infinite-node-map:noiseAudioTime';
 const PLAY_IDLE_CLOCK_DELAY_MS = 10000;
@@ -141,8 +129,8 @@ type NodeStore = Record<string, ExplorationNodeRecord>;
 type EdgeStore = Record<string, ExplorationEdge>;
 type AppMode = 'intro' | 'play';
 type ActiveExperience = 'alphabet' | 'noclipping' | 'paradox' | 'noise' | 'metadata' | null;
-type CameraState = 'idle' | 'prompting' | 'requesting' | 'selecting-device' | 'ready' | 'denied' | 'error';
-type CameraPanelMode = 'continuity-tip' | 'device-select' | null;
+type CameraState = 'idle' | 'requesting' | 'selecting-device' | 'ready' | 'denied' | 'error';
+type CameraPanelMode = 'device-select' | null;
 type DimensionPhase = 'dot' | 'mirror-waiting' | 'mosaic' | 'camera-unavailable';
 type DimensionExtractedObject = {
   id: string;
@@ -298,13 +286,6 @@ const NOCLIP_SPACES: NoclipSpaceConfig[] = NOCLIP_AXIS_ROOMS.map((room) => ({
     })),
 }));
 
-function isMacBrowser() {
-  if (typeof navigator === 'undefined') return false;
-  const userAgentData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
-  const platform = userAgentData?.platform || navigator.platform || navigator.userAgent;
-  return /mac/i.test(platform);
-}
-
 function normalizeCameraDevices(devices: MediaDeviceInfo[]): CameraDeviceOption[] {
   return devices
     .filter((device) => device.kind === 'videoinput')
@@ -334,13 +315,6 @@ function getPreferredCameraDevice(devices: CameraDeviceOption[]): CameraDeviceOp
   }
 
   return devices.find((device) => cameraLooksLikeIPhone(device.label)) ?? null;
-}
-
-function readStoredCameraPreference() {
-  return {
-    deviceId: window.localStorage.getItem(PREFERRED_CAMERA_DEVICE_ID_KEY) ?? '',
-    label: window.localStorage.getItem(PREFERRED_CAMERA_LABEL_KEY) ?? '',
-  };
 }
 
 function saveCameraPreference(device: CameraDeviceOption) {
@@ -396,46 +370,6 @@ const NOCLIP_PRELOAD_IMAGE_SRCS = Array.from(new Set([
 ]));
 const NOCLIP_PRELOAD_VIDEO_SRCS = noclippingCatalogueVideos.slice(0, 2).map((video) => assetPath(video.src));
 const CHAPTER_IMAGE_SRCS = CHAPTERS.map((chapter) => assetPath(chapter.src));
-type ImageLoadStatus = 'loading' | 'loaded' | 'failed';
-const chapterImageStatusCache = new Map<string, ImageLoadStatus>();
-const chapterImagePromiseCache = new Map<string, Promise<ImageLoadStatus>>();
-
-function preloadChapterImage(src: string): Promise<ImageLoadStatus> {
-  const existingStatus = chapterImageStatusCache.get(src);
-  if (existingStatus === 'loaded' || existingStatus === 'failed') {
-    return Promise.resolve(existingStatus);
-  }
-
-  const cached = chapterImagePromiseCache.get(src);
-  if (cached) return cached;
-
-  chapterImageStatusCache.set(src, 'loading');
-  const promise = new Promise<ImageLoadStatus>((resolve) => {
-    const image = new Image();
-    image.decoding = 'async';
-    image.onload = () => {
-      const status: ImageLoadStatus = image.naturalWidth > 0 && image.naturalHeight > 0 ? 'loaded' : 'failed';
-      chapterImageStatusCache.set(src, status);
-      resolve(status);
-    };
-    image.onerror = () => {
-      chapterImageStatusCache.set(src, 'failed');
-      resolve('failed');
-    };
-    image.src = src;
-    image.decode?.()
-      .then(() => {
-        if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-          chapterImageStatusCache.set(src, 'loaded');
-          resolve('loaded');
-        }
-      })
-      .catch(() => {});
-  });
-  chapterImagePromiseCache.set(src, promise);
-  return promise;
-}
-
 const noclipAudioDurationCache = new Map<string, Promise<number | null>>();
 
 const resolveAudioDurationMs = (src?: string, playbackRate = 1): Promise<number | null> => {
@@ -517,11 +451,7 @@ export default function InfiniteNodeMapPrototype() {
 
 function MountedInfiniteNodeMapPrototype() {
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
-  const initialDisplayScale = getViewportFitScale(DEFAULT_VIEWPORT);
-  const [offset, setOffset] = useState(() => ({
-    x: DEFAULT_VIEWPORT.width / 2,
-    y: getIntroStartOffsetY(DEFAULT_VIEWPORT, initialDisplayScale),
-  }));
+  const [offset, setOffset] = useState(() => getCameraFocusPoint(DEFAULT_VIEWPORT, true));
   const [scale, setScale] = useState(1);
   const [flickerTime, setFlickerTime] = useState(0);
   const [settings, setSettings] = useState(DEFAULT_PROTOTYPE_SETTINGS);
@@ -537,18 +467,7 @@ function MountedInfiniteNodeMapPrototype() {
   const [pauseDiceRolling, setPauseDiceRolling] = useState(false);
   const [pauseDiceRollSignal, setPauseDiceRollSignal] = useState(0);
   const [pauseDiceFaceIndex, setPauseDiceFaceIndex] = useState(0);
-  const [introSequencePlayed, setIntroSequencePlayed] = useState(false);
-  const [hoveredChapter, setHoveredChapter] = useState<ChapterId | null>(null);
-  const [introAlphabetProgress, setIntroAlphabetProgress] = useState(0);
-  const [introAlphabetManifestoVisible, setIntroAlphabetManifestoVisible] = useState(false);
-  const [introAlphabetManifestoExiting, setIntroAlphabetManifestoExiting] = useState(false);
-  const [introNoclippingProgress, setIntroNoclippingProgress] = useState(0);
-  const [introNoclippingManifestoVisible, setIntroNoclippingManifestoVisible] = useState(false);
-  const [introNoclippingManifestoExiting, setIntroNoclippingManifestoExiting] = useState(false);
-  const [introExtraFocusChapter, setIntroExtraFocusChapter] = useState<ChapterId | null>(null);
-  const [introExtraFocusProgress, setIntroExtraFocusProgress] = useState(0);
-  const [introExtraFocusManifestoVisible, setIntroExtraFocusManifestoVisible] = useState(false);
-  const [introExtraFocusManifestoExiting, setIntroExtraFocusManifestoExiting] = useState(false);
+  const [introStarting, setIntroStarting] = useState(false);
   const [mouseVisualShift, setMouseVisualShift] = useState({ x: 0, y: 0 });
   const [customCursor, setCustomCursor] = useState({
     x: DEFAULT_VIEWPORT.width / 2,
@@ -556,8 +475,6 @@ function MountedInfiniteNodeMapPrototype() {
     size: DEFAULT_PROTOTYPE_SETTINGS.cursorMinSize,
   });
   const [customCursorInDevPanel, setCustomCursorInDevPanel] = useState(false);
-  const [mirrorOpened, setMirrorOpened] = useState(true);
-  const [cameraStarted, setCameraStarted] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [playCameraState, setPlayCameraState] = useState<CameraState>('idle');
   const [cameraPanelMode, setCameraPanelMode] = useState<CameraPanelMode>(null);
@@ -664,33 +581,11 @@ function MountedInfiniteNodeMapPrototype() {
   const lastPointerRef = useRef({ x: DEFAULT_VIEWPORT.width / 2, y: DEFAULT_VIEWPORT.height / 2 });
   const customCursorRef = useRef(customCursor);
   const customCursorTargetRef = useRef(customCursor);
-  const introAlphabetProgressRef = useRef(0);
-  const introAlphabetTargetRef = useRef(0);
-  const introAlphabetFrameRef = useRef<number | null>(null);
-  const introAlphabetDwellTimeoutRef = useRef<number | null>(null);
-  const introAlphabetExitTimeoutRef = useRef<number | null>(null);
-  const introAlphabetManifestoVisibleRef = useRef(false);
-  const introNoclippingProgressRef = useRef(0);
-  const introNoclippingTargetRef = useRef(0);
-  const introNoclippingFrameRef = useRef<number | null>(null);
-  const introNoclippingDwellTimeoutRef = useRef<number | null>(null);
-  const introNoclippingExitTimeoutRef = useRef<number | null>(null);
-  const introNoclippingManifestoVisibleRef = useRef(false);
-  const introExtraFocusChapterRef = useRef<ChapterId | null>(null);
-  const introExtraFocusProgressRef = useRef(0);
-  const introExtraFocusTargetRef = useRef(0);
-  const introExtraFocusFrameRef = useRef<number | null>(null);
-  const introExtraFocusDwellTimeoutRef = useRef<number | null>(null);
-  const introExtraFocusExitTimeoutRef = useRef<number | null>(null);
-  const introExtraFocusManifestoVisibleRef = useRef(false);
   const storageReadyRef = useRef(false);
   const cameraStreamRef = useRef<MediaStream | null>(null);
-  const cameraRequestPromiseRef = useRef<Promise<MediaStream | null> | null>(null);
   const playCameraStateRef = useRef<CameraState>('idle');
   const cameraDevicesRef = useRef<CameraDeviceOption[]>([]);
   const selectedCameraDeviceIdRef = useRef('');
-  const cameraTipShownRef = useRef(false);
-  const mirrorVideoRef = useRef<HTMLVideoElement | null>(null);
   const dimensionStreamRef = useRef<MediaStream | null>(null);
   const dimensionVideoRef = useRef<HTMLVideoElement | null>(null);
   const dimensionCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -751,16 +646,6 @@ function MountedInfiniteNodeMapPrototype() {
     });
   }, [setMouseVisualTarget]);
 
-  const holdMouseVisualShiftAtOrigin = useCallback(() => {
-    if (visualFrameRef.current !== null) {
-      window.cancelAnimationFrame(visualFrameRef.current);
-      visualFrameRef.current = null;
-    }
-    mouseVisualShiftRef.current = { x: 0, y: 0 };
-    mouseVisualTargetRef.current = { x: 0, y: 0 };
-    setMouseVisualShift({ x: 0, y: 0 });
-  }, []);
-
   const startCustomCursorAnimation = useCallback(() => {
     if (customCursorFrameRef.current !== null) return;
 
@@ -801,105 +686,6 @@ function MountedInfiniteNodeMapPrototype() {
   }, [startCustomCursorAnimation]);
 
 
-  const startIntroAlphabetProgressAnimation = useCallback(() => {
-    if (introAlphabetFrameRef.current !== null) return;
-
-    const tick = () => {
-      const current = introAlphabetProgressRef.current;
-      const target = introAlphabetTargetRef.current;
-      const next = current + (target - current) * INTRO_ALPHABET_PROGRESS_EASE;
-
-      if (Math.abs(target - next) < 0.001) {
-        introAlphabetProgressRef.current = target;
-        setIntroAlphabetProgress(target);
-        introAlphabetFrameRef.current = null;
-
-        if (target === 0 && !introAlphabetManifestoVisibleRef.current) {
-          const pointer = lastPointerRef.current;
-          updateMouseVisualTarget(pointer.x, pointer.y);
-        }
-        return;
-      }
-
-      introAlphabetProgressRef.current = next;
-      setIntroAlphabetProgress(next);
-      introAlphabetFrameRef.current = window.requestAnimationFrame(tick);
-    };
-
-    introAlphabetFrameRef.current = window.requestAnimationFrame(tick);
-  }, [updateMouseVisualTarget]);
-
-  const setIntroAlphabetTargetProgress = useCallback((progress: number) => {
-    introAlphabetTargetRef.current = Math.max(0, Math.min(1, progress));
-    startIntroAlphabetProgressAnimation();
-  }, [startIntroAlphabetProgressAnimation]);
-
-  const startIntroNoclippingProgressAnimation = useCallback(() => {
-    if (introNoclippingFrameRef.current !== null) return;
-
-    const tick = () => {
-      const current = introNoclippingProgressRef.current;
-      const target = introNoclippingTargetRef.current;
-      const next = current + (target - current) * INTRO_ALPHABET_PROGRESS_EASE;
-
-      if (Math.abs(target - next) < 0.001) {
-        introNoclippingProgressRef.current = target;
-        setIntroNoclippingProgress(target);
-        introNoclippingFrameRef.current = null;
-
-        if (target === 0 && !introNoclippingManifestoVisibleRef.current) {
-          const pointer = lastPointerRef.current;
-          updateMouseVisualTarget(pointer.x, pointer.y);
-        }
-        return;
-      }
-
-      introNoclippingProgressRef.current = next;
-      setIntroNoclippingProgress(next);
-      introNoclippingFrameRef.current = window.requestAnimationFrame(tick);
-    };
-
-    introNoclippingFrameRef.current = window.requestAnimationFrame(tick);
-  }, [updateMouseVisualTarget]);
-
-  const setIntroNoclippingTargetProgress = useCallback((progress: number) => {
-    introNoclippingTargetRef.current = Math.max(0, Math.min(1, progress));
-    startIntroNoclippingProgressAnimation();
-  }, [startIntroNoclippingProgressAnimation]);
-
-  const startIntroExtraFocusProgressAnimation = useCallback(() => {
-    if (introExtraFocusFrameRef.current !== null) return;
-
-    const tick = () => {
-      const current = introExtraFocusProgressRef.current;
-      const target = introExtraFocusTargetRef.current;
-      const next = current + (target - current) * INTRO_ALPHABET_PROGRESS_EASE;
-
-      if (Math.abs(target - next) < 0.001) {
-        introExtraFocusProgressRef.current = target;
-        setIntroExtraFocusProgress(target);
-        introExtraFocusFrameRef.current = null;
-
-        if (target === 0 && !introExtraFocusManifestoVisibleRef.current) {
-          const pointer = lastPointerRef.current;
-          updateMouseVisualTarget(pointer.x, pointer.y);
-        }
-        return;
-      }
-
-      introExtraFocusProgressRef.current = next;
-      setIntroExtraFocusProgress(next);
-      introExtraFocusFrameRef.current = window.requestAnimationFrame(tick);
-    };
-
-    introExtraFocusFrameRef.current = window.requestAnimationFrame(tick);
-  }, [updateMouseVisualTarget]);
-
-  const setIntroExtraFocusTargetProgress = useCallback((progress: number) => {
-    introExtraFocusTargetRef.current = Math.max(0, Math.min(1, progress));
-    startIntroExtraFocusProgressAnimation();
-  }, [startIntroExtraFocusProgressAnimation]);
-
   const stopDimensionCamera = useCallback(() => {
     if (dimensionFrameRef.current !== null) {
       window.cancelAnimationFrame(dimensionFrameRef.current);
@@ -932,22 +718,16 @@ function MountedInfiniteNodeMapPrototype() {
       cameraStreamRef.current.getTracks().forEach((track) => track.stop());
       cameraStreamRef.current = null;
     }
-    if (mirrorVideoRef.current) {
-      mirrorVideoRef.current.pause();
-      mirrorVideoRef.current.srcObject = null;
-    }
     if (dimensionVideoRef.current) {
       dimensionVideoRef.current.pause();
       dimensionVideoRef.current.srcObject = null;
     }
-    setCameraStarted(false);
     setDimensionCameraStarted(false);
   }, []);
 
   const applyCameraStream = useCallback((stream: MediaStream, device?: CameraDeviceOption | null) => {
     cameraStreamRef.current = stream;
     setCameraError(null);
-    setCameraStarted(true);
     playCameraStateRef.current = 'ready';
     setPlayCameraState('ready');
     setCameraPanelMode(null);
@@ -1018,94 +798,6 @@ function MountedInfiniteNodeMapPrototype() {
     setCameraPanelMode('device-select');
   }, []);
 
-  const requestPlayCameraOnce = useCallback(async (options: { skipContinuityTip?: boolean; forceSelection?: boolean } = {}) => {
-    if (cameraStreamRef.current && cameraStreamRef.current.getVideoTracks().some((track) => track.readyState === 'live')) {
-      playCameraStateRef.current = 'ready';
-      setPlayCameraState('ready');
-      setCameraStarted(true);
-      return cameraStreamRef.current;
-    }
-
-    if (cameraRequestPromiseRef.current) {
-      return cameraRequestPromiseRef.current;
-    }
-
-    if (!window.isSecureContext) {
-      playCameraStateRef.current = 'error';
-      setPlayCameraState('error');
-      setCameraStarted(false);
-      setCameraError('摄像头需要 HTTPS 或 localhost。\nCamera requires HTTPS or localhost.');
-      return null;
-    }
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      playCameraStateRef.current = 'error';
-      setPlayCameraState('error');
-      setCameraStarted(false);
-      setCameraError('摄像头未开启，无法识别挥手。\nCamera is not available.');
-      return null;
-    }
-
-    if (!options.skipContinuityTip && isMacBrowser() && !cameraTipShownRef.current) {
-      cameraTipShownRef.current = true;
-      playCameraStateRef.current = 'prompting';
-      setPlayCameraState('prompting');
-      setCameraPanelMode('continuity-tip');
-      return null;
-    }
-
-    playCameraStateRef.current = 'requesting';
-    setPlayCameraState('requesting');
-    cameraRequestPromiseRef.current = (async () => {
-      const temporaryStream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: false,
-      });
-
-      const devices = await listVideoInputDevices();
-      const preferred = devices.length ? getPreferredCameraDevice(devices) : null;
-      setCameraDevices(devices);
-
-      if (devices.length > 1 || options.forceSelection) {
-        if (preferred) {
-          setSelectedCameraDeviceId(preferred.deviceId);
-          setSelectedCameraLabel(preferred.label);
-        } else {
-          const stored = readStoredCameraPreference();
-          setSelectedCameraDeviceId(stored.deviceId || devices[0]?.deviceId || '');
-          setSelectedCameraLabel(stored.label || devices[0]?.label || '');
-        }
-        temporaryStream.getTracks().forEach((track) => track.stop());
-        showCameraDevicePanel(devices, preferred);
-        return null;
-      }
-
-      if (preferred) {
-        temporaryStream.getTracks().forEach((track) => track.stop());
-        const stream = await requestCameraStreamForDevice(preferred);
-        applyCameraStream(stream, preferred);
-        return stream;
-      }
-
-      applyCameraStream(temporaryStream, devices[0] ?? null);
-      return temporaryStream;
-    })()
-      .catch((error) => {
-        const denied = error instanceof DOMException && error.name === 'NotAllowedError';
-        setCameraStarted(false);
-        playCameraStateRef.current = denied ? 'denied' : 'error';
-        setPlayCameraState(denied ? 'denied' : 'error');
-        setCameraPanelMode(null);
-        setCameraError(denied ? '摄像头权限被拒绝' : '无法开启摄像头');
-        return null;
-      })
-      .finally(() => {
-        cameraRequestPromiseRef.current = null;
-      });
-
-    return cameraRequestPromiseRef.current;
-  }, [applyCameraStream, requestCameraStreamForDevice, showCameraDevicePanel]);
-
   const chooseCameraDevice = useCallback(async (deviceId: string) => {
     const device = cameraDevicesRef.current.find((item) => item.deviceId === deviceId) ?? cameraDevicesRef.current[0] ?? null;
     if (!device) {
@@ -1128,7 +820,7 @@ function MountedInfiniteNodeMapPrototype() {
     }
   }, [applyCameraStream, requestCameraStreamForDevice, stopSharedCameraStream]);
 
-  const useDefaultCamera = useCallback(async () => {
+  const selectDefaultCamera = useCallback(async () => {
     playCameraStateRef.current = 'requesting';
     setPlayCameraState('requesting');
     setCameraError(null);
@@ -1247,11 +939,6 @@ function MountedInfiniteNodeMapPrototype() {
     }
     setActiveAudioChapter(null);
   }, [saveNoiseAudioTime]);
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => setIntroSequencePlayed(true), INTRO_SEQUENCE_MS);
-    return () => window.clearTimeout(timeout);
-  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1501,22 +1188,6 @@ function MountedInfiniteNodeMapPrototype() {
   }, [activeSnappedNodeKey]);
 
   useEffect(() => {
-    introAlphabetManifestoVisibleRef.current = introAlphabetManifestoVisible;
-  }, [introAlphabetManifestoVisible]);
-
-  useEffect(() => {
-    introNoclippingManifestoVisibleRef.current = introNoclippingManifestoVisible;
-  }, [introNoclippingManifestoVisible]);
-
-  useEffect(() => {
-    introExtraFocusChapterRef.current = introExtraFocusChapter;
-  }, [introExtraFocusChapter]);
-
-  useEffect(() => {
-    introExtraFocusManifestoVisibleRef.current = introExtraFocusManifestoVisible;
-  }, [introExtraFocusManifestoVisible]);
-
-  useEffect(() => {
     return () => {
       if (cameraFrameRef.current !== null) {
         window.cancelAnimationFrame(cameraFrameRef.current);
@@ -1531,42 +1202,6 @@ function MountedInfiniteNodeMapPrototype() {
       if (customCursorFrameRef.current !== null) {
         window.cancelAnimationFrame(customCursorFrameRef.current);
         customCursorFrameRef.current = null;
-      }
-      if (introAlphabetFrameRef.current !== null) {
-        window.cancelAnimationFrame(introAlphabetFrameRef.current);
-        introAlphabetFrameRef.current = null;
-      }
-      if (introAlphabetDwellTimeoutRef.current !== null) {
-        window.clearTimeout(introAlphabetDwellTimeoutRef.current);
-        introAlphabetDwellTimeoutRef.current = null;
-      }
-      if (introAlphabetExitTimeoutRef.current !== null) {
-        window.clearTimeout(introAlphabetExitTimeoutRef.current);
-        introAlphabetExitTimeoutRef.current = null;
-      }
-      if (introNoclippingFrameRef.current !== null) {
-        window.cancelAnimationFrame(introNoclippingFrameRef.current);
-        introNoclippingFrameRef.current = null;
-      }
-      if (introNoclippingDwellTimeoutRef.current !== null) {
-        window.clearTimeout(introNoclippingDwellTimeoutRef.current);
-        introNoclippingDwellTimeoutRef.current = null;
-      }
-      if (introNoclippingExitTimeoutRef.current !== null) {
-        window.clearTimeout(introNoclippingExitTimeoutRef.current);
-        introNoclippingExitTimeoutRef.current = null;
-      }
-      if (introExtraFocusFrameRef.current !== null) {
-        window.cancelAnimationFrame(introExtraFocusFrameRef.current);
-        introExtraFocusFrameRef.current = null;
-      }
-      if (introExtraFocusDwellTimeoutRef.current !== null) {
-        window.clearTimeout(introExtraFocusDwellTimeoutRef.current);
-        introExtraFocusDwellTimeoutRef.current = null;
-      }
-      if (introExtraFocusExitTimeoutRef.current !== null) {
-        window.clearTimeout(introExtraFocusExitTimeoutRef.current);
-        introExtraFocusExitTimeoutRef.current = null;
       }
       if (playBlockedPromptTimeoutRef.current !== null) {
         window.clearTimeout(playBlockedPromptTimeoutRef.current);
@@ -1628,15 +1263,6 @@ function MountedInfiniteNodeMapPrototype() {
     window.addEventListener('pointermove', onPointerMove);
     return () => window.removeEventListener('pointermove', onPointerMove);
   }, [appMode, settings.hideSystemCursor, updateCustomCursorTarget]);
-
-  useEffect(() => {
-    if (!cameraStarted || !cameraStreamRef.current || !mirrorVideoRef.current) return;
-    const video = mirrorVideoRef.current;
-    if (video.srcObject !== cameraStreamRef.current) {
-      video.srcObject = cameraStreamRef.current;
-    }
-    video.play().catch(() => {});
-  }, [cameraStarted]);
 
   useEffect(() => {
     if (!navigator.mediaDevices?.addEventListener) return undefined;
@@ -2297,82 +1923,7 @@ function MountedInfiniteNodeMapPrototype() {
 
         if (appMode === 'intro') {
           event.preventDefault();
-          void requestPlayCameraOnce();
-          if (introAlphabetDwellTimeoutRef.current !== null) {
-            window.clearTimeout(introAlphabetDwellTimeoutRef.current);
-            introAlphabetDwellTimeoutRef.current = null;
-          }
-          if (introAlphabetFrameRef.current !== null) {
-            window.cancelAnimationFrame(introAlphabetFrameRef.current);
-            introAlphabetFrameRef.current = null;
-          }
-          introAlphabetTargetRef.current = 0;
-          introAlphabetProgressRef.current = 0;
-          setIntroAlphabetProgress(0);
-          introAlphabetManifestoVisibleRef.current = false;
-          setIntroAlphabetManifestoVisible(false);
-          setIntroAlphabetManifestoExiting(false);
-          if (introNoclippingDwellTimeoutRef.current !== null) {
-            window.clearTimeout(introNoclippingDwellTimeoutRef.current);
-            introNoclippingDwellTimeoutRef.current = null;
-          }
-          if (introNoclippingFrameRef.current !== null) {
-            window.cancelAnimationFrame(introNoclippingFrameRef.current);
-            introNoclippingFrameRef.current = null;
-          }
-          introNoclippingTargetRef.current = 0;
-          introNoclippingProgressRef.current = 0;
-          setIntroNoclippingProgress(0);
-          introNoclippingManifestoVisibleRef.current = false;
-          setIntroNoclippingManifestoVisible(false);
-          setIntroNoclippingManifestoExiting(false);
-          if (introExtraFocusDwellTimeoutRef.current !== null) {
-            window.clearTimeout(introExtraFocusDwellTimeoutRef.current);
-            introExtraFocusDwellTimeoutRef.current = null;
-          }
-          if (introExtraFocusExitTimeoutRef.current !== null) {
-            window.clearTimeout(introExtraFocusExitTimeoutRef.current);
-            introExtraFocusExitTimeoutRef.current = null;
-          }
-          if (introExtraFocusFrameRef.current !== null) {
-            window.cancelAnimationFrame(introExtraFocusFrameRef.current);
-            introExtraFocusFrameRef.current = null;
-          }
-          introExtraFocusTargetRef.current = 0;
-          introExtraFocusProgressRef.current = 0;
-          setIntroExtraFocusProgress(0);
-          introExtraFocusChapterRef.current = null;
-          setIntroExtraFocusChapter(null);
-          introExtraFocusManifestoVisibleRef.current = false;
-          setIntroExtraFocusManifestoVisible(false);
-          setIntroExtraFocusManifestoExiting(false);
-          setHoveredChapter(null);
-          currentFaceIndexRef.current = 0;
-          currentFaceRotationRef.current = 0;
-          currentChapterTypeRef.current = null;
-          playMovingRef.current = false;
-          const originPlayNode = createOriginPlayNode(settingsRef.current.pentagonRotation);
-          playNodesRef.current = { [ORIGIN_PLAY_NODE_ID]: originPlayNode };
-          currentPlayNodeIdRef.current = ORIGIN_PLAY_NODE_ID;
-          nextPlayNodeSerialRef.current = 1;
-          setCurrentFaceIndex(0);
-          setCurrentFaceRotation(0);
-          setCurrentChapterType(null);
-          setPlayPath([]);
-          setPlayNodes({ [ORIGIN_PLAY_NODE_ID]: originPlayNode });
-          setCurrentPlayNodeId(ORIGIN_PLAY_NODE_ID);
-          setLatestRevealedPlayNodeId(null);
-          setRevealedGateIds(new Set());
-          setRevealingGateIds(new Set());
-          setPlayMovingTargetTileId(null);
-          setPlayBlockedPromptVisible(false);
-          setMapPreviewMode(false);
-          setChaosActive(false);
-          setLastTopologyTransition(null);
-          setVisitedFaces(new Set([0]));
-          setPlayPaused(false);
-          setPauseDiceRolling(false);
-          setAppMode('play');
+          setIntroStarting(true);
         }
         return;
       }
@@ -2439,7 +1990,6 @@ function MountedInfiniteNodeMapPrototype() {
     closeActiveMirror,
     dimensionCameraStarted,
     dimensionPhase,
-    requestPlayCameraOnce,
     stopNoiseAudio,
   ]);
 
@@ -2532,425 +2082,11 @@ function MountedInfiniteNodeMapPrototype() {
     });
   }, [appMode, currentPlayNodeId, mapPreviewMode, playPatchTiles]);
 
-  const nodes = useMemo(() => (
-    Object.values(nodeCoords).map((record) => createExplorationNode(record, metrics))
-  ), [metrics, nodeCoords]);
-
-  const nodesByKey = useMemo(() => (
-    Object.fromEntries(nodes.map((node) => [node.key, node])) as Record<string, ExplorationNode>
-  ), [nodes]);
-
-  const edgeList = useMemo(() => getUniqueEdges(Object.values(edges)), [edges]);
-  const edgeGateList = useMemo(() => (
-    edgeList.flatMap((edge) => {
-      const from = nodesByKey[edge.fromKey];
-      const to = nodesByKey[edge.toKey];
-      if (!from || !to) return [];
-      const titlePosition = getPentagonChapterPosition(from.position, edge.direction, pentagonUnit);
-      const chapterOffset = getChapterOffset(edge.direction, settings);
-      const titleOffset = getChapterTitleOffset(edge.chapter.id, settings);
-
-      return [{
-        id: edge.id,
-        sourceKey: edge.fromKey,
-        direction: edge.direction,
-        chapter: edge.chapter,
-        x: titlePosition.x + chapterOffset.x + titleOffset.x,
-        y: titlePosition.y + chapterOffset.y + titleOffset.y,
-        explored: true,
-      }];
-    })
-  ), [edgeList, nodesByKey, pentagonUnit, settings]);
-  const gateList = useMemo(() => (
-    nodes.flatMap((node) => {
-      const occupiedDirections = getOccupiedDirectionsForNode(node, edgeList, nodesByKey, pentagonUnit);
-
-      return NODE_DIRECTIONS.flatMap((direction) => {
-        if (occupiedDirections.has(direction)) {
-          return [];
-        }
-
-      const targetCoord = getTargetCoord(node.coord, direction);
-      const targetKey = nodeKey(targetCoord);
-      if (hasConnectedEdge(node.key, targetKey, edgeList)) {
-        return [];
-      }
-
-      const titlePosition = getPentagonChapterPosition(node.position, direction, pentagonUnit);
-      const edgeId = createEdgeId(node.key, direction);
-      const chapter = node.chaptersByDirection[direction];
-      const chapterOffset = getChapterOffset(direction, settings);
-      const titleOffset = getChapterTitleOffset(chapter.id, settings);
-
-      return [{
-        id: edgeId,
-        sourceKey: node.key,
-        direction,
-        chapter,
-        x: titlePosition.x + chapterOffset.x + titleOffset.x,
-        y: titlePosition.y + chapterOffset.y + titleOffset.y,
-        explored: Boolean(edges[edgeId]),
-      }];
-      });
-    })
-  ), [edgeList, edges, nodes, nodesByKey, pentagonUnit, settings]);
   const mapStyle = useMemo(() => createMapStyle(settings), [settings]);
-  const introAlphabetGate = useMemo(() => (
-    gateList.find((gate) => gate.sourceKey === ORIGIN_KEY && gate.chapter.id === 'alphabet') ?? null
-  ), [gateList]);
-  const introNoclippingGate = useMemo(() => (
-    gateList.find((gate) => gate.sourceKey === ORIGIN_KEY && gate.chapter.id === 'noclipping') ?? null
-  ), [gateList]);
-  const getIntroAlphabetProximity = useCallback((clientX: number, clientY: number) => {
-    if (appMode !== 'intro' || !introSequencePlayed || !introAlphabetGate) {
-      return { progress: 0, insideSmall: false, insideBig: false };
-    }
-
-    const gateScreenCenter = {
-      x: offset.x + introAlphabetGate.x * displayScale,
-      y: offset.y + introAlphabetGate.y * displayScale,
-    };
-    const chapterWidth = CHAPTER_VISUAL_WIDTH.alphabet *
-      NODE_LAYOUT.titleScale *
-      settings.globalScale *
-      settings.chapterScale *
-      INTRO_CHAPTER_SCALE *
-      INTRO_RESTORED_VISUAL_SCALE *
-      displayScale;
-    const chapterHeight = chapterWidth * getImageAspect('alphabet');
-    const bigRadius = Math.max(72, Math.min(chapterWidth, chapterHeight) * 0.32);
-    const smallRadius = Math.max(28, bigRadius * 0.22);
-    const distance = Math.hypot(clientX - gateScreenCenter.x, clientY - gateScreenCenter.y);
-
-    if (distance > bigRadius) {
-      return { progress: 0, insideSmall: false, insideBig: false };
-    }
-
-    const insideSmall = distance <= smallRadius;
-
-    const rawProgress = 1 - (distance - smallRadius) / (bigRadius - smallRadius);
-    const easedProgress = Math.pow(rawProgress, 2.2);
-    return {
-      progress: (insideSmall ? 1 : easedProgress) * INTRO_ALPHABET_PREVIEW_PROGRESS,
-      insideSmall,
-      insideBig: true,
-    };
-  }, [appMode, displayScale, introAlphabetGate, introSequencePlayed, offset, settings.chapterScale, settings.globalScale]);
-  const updateIntroAlphabetFocus = useCallback((clientX: number, clientY: number) => {
-    const proximity = getIntroAlphabetProximity(clientX, clientY);
-
-    if (proximity.insideBig && !introAlphabetManifestoVisibleRef.current && introAlphabetDwellTimeoutRef.current === null) {
-      introAlphabetDwellTimeoutRef.current = window.setTimeout(() => {
-        introAlphabetDwellTimeoutRef.current = null;
-        const pointer = lastPointerRef.current;
-        const latestProximity = getIntroAlphabetProximity(pointer.x, pointer.y);
-        if (!latestProximity.insideBig) return;
-
-        introAlphabetManifestoVisibleRef.current = true;
-        setIntroAlphabetManifestoVisible(true);
-        setIntroAlphabetManifestoExiting(false);
-        setHoveredChapter('alphabet');
-        setIntroAlphabetTargetProgress(1);
-        holdMouseVisualShiftAtOrigin();
-      }, INTRO_ALPHABET_DWELL_MS);
-    }
-
-    if (!proximity.insideBig && introAlphabetDwellTimeoutRef.current !== null) {
-      window.clearTimeout(introAlphabetDwellTimeoutRef.current);
-      introAlphabetDwellTimeoutRef.current = null;
-    }
-
-    if (!proximity.insideBig && introAlphabetManifestoVisibleRef.current) {
-      introAlphabetManifestoVisibleRef.current = false;
-      setIntroAlphabetManifestoVisible(false);
-      setIntroAlphabetManifestoExiting(true);
-      setHoveredChapter(null);
-      if (introAlphabetExitTimeoutRef.current !== null) {
-        window.clearTimeout(introAlphabetExitTimeoutRef.current);
-      }
-      introAlphabetExitTimeoutRef.current = window.setTimeout(() => {
-        introAlphabetExitTimeoutRef.current = null;
-        setIntroAlphabetManifestoExiting(false);
-      }, 440);
-    }
-
-    if (introAlphabetManifestoVisibleRef.current && proximity.insideBig) {
-      setIntroAlphabetTargetProgress(1);
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    setIntroAlphabetTargetProgress(proximity.progress);
-
-    if (proximity.insideBig || introAlphabetProgressRef.current > 0.001 || introAlphabetTargetRef.current > 0.001) {
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    return false;
-  }, [
-    getIntroAlphabetProximity,
-    holdMouseVisualShiftAtOrigin,
-    setIntroAlphabetTargetProgress,
-  ]);
-  const introAlphabetFocusShift = useMemo(() => {
-    if (
-      appMode !== 'intro' ||
-      !introSequencePlayed ||
-      !introAlphabetGate ||
-      introAlphabetProgress <= 0
-    ) {
-      return { x: 0, y: 0 };
-    }
-
-    return {
-      x: (viewport.width / 2 - (offset.x + introAlphabetGate.x * displayScale)) * introAlphabetProgress,
-      y: (viewport.height / 2 - (offset.y + introAlphabetGate.y * displayScale)) * introAlphabetProgress,
-    };
-  }, [appMode, displayScale, introAlphabetGate, introAlphabetProgress, introSequencePlayed, offset, viewport]);
-  const getIntroNoclippingProximity = useCallback((clientX: number, clientY: number) => {
-    if (appMode !== 'intro' || !introSequencePlayed || !introNoclippingGate) {
-      return { insideBig: false };
-    }
-
-    const gateScreenCenter = {
-      x: offset.x + introNoclippingGate.x * displayScale,
-      y: offset.y + introNoclippingGate.y * displayScale,
-    };
-    const chapterWidth = CHAPTER_VISUAL_WIDTH.noclipping *
-      NODE_LAYOUT.titleScale *
-      settings.globalScale *
-      settings.chapterScale *
-      INTRO_CHAPTER_SCALE *
-      INTRO_RESTORED_VISUAL_SCALE *
-      displayScale;
-    const chapterHeight = chapterWidth * getImageAspect('noclipping');
-    const bigRadius = Math.max(72, Math.min(chapterWidth, chapterHeight) * 0.32);
-    const distance = Math.hypot(clientX - gateScreenCenter.x, clientY - gateScreenCenter.y);
-
-    return {
-      insideBig: distance <= bigRadius,
-    };
-  }, [appMode, displayScale, introNoclippingGate, introSequencePlayed, offset, settings.chapterScale, settings.globalScale]);
-  const updateIntroNoclippingFocus = useCallback((clientX: number, clientY: number) => {
-    const proximity = getIntroNoclippingProximity(clientX, clientY);
-
-    if (proximity.insideBig && !introNoclippingManifestoVisibleRef.current && introNoclippingDwellTimeoutRef.current === null) {
-      introNoclippingDwellTimeoutRef.current = window.setTimeout(() => {
-        introNoclippingDwellTimeoutRef.current = null;
-        const pointer = lastPointerRef.current;
-        const latestProximity = getIntroNoclippingProximity(pointer.x, pointer.y);
-        if (!latestProximity.insideBig) return;
-
-        introNoclippingManifestoVisibleRef.current = true;
-        setIntroNoclippingManifestoVisible(true);
-        setIntroNoclippingManifestoExiting(false);
-        setHoveredChapter('noclipping');
-        setIntroNoclippingTargetProgress(1);
-        holdMouseVisualShiftAtOrigin();
-      }, INTRO_ALPHABET_DWELL_MS);
-    }
-
-    if (!proximity.insideBig && introNoclippingDwellTimeoutRef.current !== null) {
-      window.clearTimeout(introNoclippingDwellTimeoutRef.current);
-      introNoclippingDwellTimeoutRef.current = null;
-    }
-
-    if (!proximity.insideBig && introNoclippingManifestoVisibleRef.current) {
-      introNoclippingManifestoVisibleRef.current = false;
-      setIntroNoclippingManifestoVisible(false);
-      setIntroNoclippingManifestoExiting(true);
-      setHoveredChapter(null);
-      setIntroNoclippingTargetProgress(0);
-      if (introNoclippingExitTimeoutRef.current !== null) {
-        window.clearTimeout(introNoclippingExitTimeoutRef.current);
-      }
-      introNoclippingExitTimeoutRef.current = window.setTimeout(() => {
-        introNoclippingExitTimeoutRef.current = null;
-        setIntroNoclippingManifestoExiting(false);
-      }, 440);
-    }
-
-    if (introNoclippingManifestoVisibleRef.current && proximity.insideBig) {
-      setIntroNoclippingTargetProgress(1);
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    if (proximity.insideBig) {
-      setIntroNoclippingTargetProgress(0);
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    if (introNoclippingProgressRef.current > 0.001 || introNoclippingTargetRef.current > 0.001) {
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    return false;
-  }, [
-    getIntroNoclippingProximity,
-    holdMouseVisualShiftAtOrigin,
-    setIntroNoclippingTargetProgress,
-  ]);
-  const introNoclippingFocusShift = useMemo(() => {
-    if (
-      appMode !== 'intro' ||
-      !introSequencePlayed ||
-      !introNoclippingGate ||
-      introNoclippingProgress <= 0
-    ) {
-      return { x: 0, y: 0 };
-    }
-
-    return {
-      x: (viewport.width / 2 - (offset.x + introNoclippingGate.x * displayScale)) * introNoclippingProgress,
-      y: (viewport.height / 2 - (offset.y + introNoclippingGate.y * displayScale)) * introNoclippingProgress,
-    };
-  }, [appMode, displayScale, introNoclippingGate, introNoclippingProgress, introSequencePlayed, offset, viewport]);
-  const getIntroExtraFocusGate = useCallback((chapter: ChapterId | null) => {
-    if (!chapter || !EXTRA_INTRO_FOCUS_CHAPTERS.includes(chapter as (typeof EXTRA_INTRO_FOCUS_CHAPTERS)[number])) {
-      return null;
-    }
-    return gateList.find((gate) => gate.sourceKey === ORIGIN_KEY && gate.chapter.id === chapter) ?? null;
-  }, [gateList]);
-  const getIntroExtraFocusProximity = useCallback((chapter: ChapterId, clientX: number, clientY: number) => {
-    const gate = getIntroExtraFocusGate(chapter);
-    if (appMode !== 'intro' || !introSequencePlayed || !gate) {
-      return { insideBig: false };
-    }
-
-    const gateScreenCenter = {
-      x: offset.x + gate.x * displayScale,
-      y: offset.y + gate.y * displayScale,
-    };
-    const chapterWidth = CHAPTER_VISUAL_WIDTH[chapter] *
-      NODE_LAYOUT.titleScale *
-      settings.globalScale *
-      settings.chapterScale *
-      INTRO_CHAPTER_SCALE *
-      INTRO_RESTORED_VISUAL_SCALE *
-      displayScale;
-    const chapterHeight = chapterWidth * getImageAspect(chapter);
-    const bigRadius = Math.max(72, Math.min(chapterWidth, chapterHeight) * 0.32);
-    const distance = Math.hypot(clientX - gateScreenCenter.x, clientY - gateScreenCenter.y);
-
-    return { insideBig: distance <= bigRadius };
-  }, [appMode, displayScale, getIntroExtraFocusGate, introSequencePlayed, offset, settings.chapterScale, settings.globalScale]);
-  const updateIntroExtraFocus = useCallback((clientX: number, clientY: number) => {
-    const activeChapter = introExtraFocusChapterRef.current;
-    const activeProximity = activeChapter ? getIntroExtraFocusProximity(activeChapter, clientX, clientY) : null;
-
-    if (activeChapter && !activeProximity?.insideBig && introExtraFocusManifestoVisibleRef.current) {
-      introExtraFocusManifestoVisibleRef.current = false;
-      setIntroExtraFocusManifestoVisible(false);
-      setIntroExtraFocusManifestoExiting(true);
-      setHoveredChapter(null);
-      setIntroExtraFocusTargetProgress(0);
-      if (introExtraFocusExitTimeoutRef.current !== null) {
-        window.clearTimeout(introExtraFocusExitTimeoutRef.current);
-      }
-      introExtraFocusExitTimeoutRef.current = window.setTimeout(() => {
-        introExtraFocusExitTimeoutRef.current = null;
-        setIntroExtraFocusManifestoExiting(false);
-        introExtraFocusChapterRef.current = null;
-        setIntroExtraFocusChapter(null);
-      }, 440);
-    }
-
-    if (activeChapter && introExtraFocusManifestoVisibleRef.current && activeProximity?.insideBig) {
-      setIntroExtraFocusTargetProgress(1);
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    if (!activeChapter && introExtraFocusDwellTimeoutRef.current === null) {
-      const nextChapter = EXTRA_INTRO_FOCUS_CHAPTERS.find((chapter) => (
-        getIntroExtraFocusProximity(chapter, clientX, clientY).insideBig
-      ));
-
-      if (nextChapter) {
-        introExtraFocusChapterRef.current = nextChapter;
-        setIntroExtraFocusChapter(nextChapter);
-        introExtraFocusDwellTimeoutRef.current = window.setTimeout(() => {
-          introExtraFocusDwellTimeoutRef.current = null;
-          const pointer = lastPointerRef.current;
-          const latestProximity = getIntroExtraFocusProximity(nextChapter, pointer.x, pointer.y);
-          if (!latestProximity.insideBig) {
-            introExtraFocusChapterRef.current = null;
-            setIntroExtraFocusChapter(null);
-            return;
-          }
-
-          introExtraFocusManifestoVisibleRef.current = true;
-          setIntroExtraFocusManifestoVisible(true);
-          setIntroExtraFocusManifestoExiting(false);
-          setHoveredChapter(nextChapter);
-          setIntroExtraFocusTargetProgress(1);
-          holdMouseVisualShiftAtOrigin();
-        }, INTRO_ALPHABET_DWELL_MS);
-      }
-    }
-
-    if (activeChapter && !activeProximity?.insideBig && introExtraFocusDwellTimeoutRef.current !== null) {
-      window.clearTimeout(introExtraFocusDwellTimeoutRef.current);
-      introExtraFocusDwellTimeoutRef.current = null;
-      introExtraFocusChapterRef.current = null;
-      setIntroExtraFocusChapter(null);
-    }
-
-    if (activeChapter && activeProximity?.insideBig) {
-      setIntroExtraFocusTargetProgress(0);
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    if (introExtraFocusProgressRef.current > 0.001 || introExtraFocusTargetRef.current > 0.001) {
-      holdMouseVisualShiftAtOrigin();
-      return true;
-    }
-
-    return false;
-  }, [
-    getIntroExtraFocusProximity,
-    holdMouseVisualShiftAtOrigin,
-    setIntroExtraFocusTargetProgress,
-  ]);
-  const introExtraFocusShift = useMemo(() => {
-    if (
-      appMode !== 'intro' ||
-      !introSequencePlayed ||
-      !introExtraFocusChapter ||
-      introExtraFocusProgress <= 0
-    ) {
-      return { x: 0, y: 0 };
-    }
-
-    const gate = getIntroExtraFocusGate(introExtraFocusChapter);
-    if (!gate) return { x: 0, y: 0 };
-
-    return {
-      x: (viewport.width / 2 - (offset.x + gate.x * displayScale)) * introExtraFocusProgress,
-      y: (viewport.height / 2 - (offset.y + gate.y * displayScale)) * introExtraFocusProgress,
-    };
-  }, [appMode, displayScale, getIntroExtraFocusGate, introExtraFocusChapter, introExtraFocusProgress, introSequencePlayed, offset, viewport]);
-  const introFocusActive = introAlphabetProgress > 0.001 ||
-    introAlphabetManifestoVisible ||
-    introNoclippingProgress > 0.001 ||
-    introNoclippingManifestoVisible ||
-    introExtraFocusProgress > 0.001 ||
-    introExtraFocusManifestoVisible;
-  const effectiveMouseVisualShift = introFocusActive
-    ? { x: 0, y: 0 }
-    : mouseVisualShift;
-  const visualLayerShift = useMemo(() => {
-    const safeScale = displayScale || 1;
-    return {
-      x: (introAlphabetFocusShift.x + introNoclippingFocusShift.x + introExtraFocusShift.x + effectiveMouseVisualShift.x) / safeScale,
-      y: (introAlphabetFocusShift.y + introNoclippingFocusShift.y + introExtraFocusShift.y + effectiveMouseVisualShift.y) / safeScale,
-    };
-  }, [displayScale, effectiveMouseVisualShift.x, effectiveMouseVisualShift.y, introAlphabetFocusShift, introExtraFocusShift, introNoclippingFocusShift]);
+  const visualLayerShift = {
+    x: mouseVisualShift.x / displayScale,
+    y: mouseVisualShift.y / displayScale,
+  };
 
   const updateSettings = (patch: Partial<PrototypeSettings>) => {
     setSettings((current) => normalizeSettings({ ...current, ...patch }));
@@ -3022,11 +2158,37 @@ function MountedInfiniteNodeMapPrototype() {
       .catch(() => setTypographyStatus('复制失败：浏览器未允许剪贴板访问'));
   };
 
-  const startIntroMirrorCamera = async () => {
-    if (!mirrorOpened || cameraStreamRef.current) return;
-
-    await requestPlayCameraOnce();
-  };
+  const enterPlay = useCallback(() => {
+    const centeredOffset = getCameraFocusPoint(viewportRef.current, true);
+    offsetRef.current = centeredOffset;
+    setOffset(centeredOffset);
+    currentFaceIndexRef.current = 0;
+    currentFaceRotationRef.current = 0;
+    currentChapterTypeRef.current = null;
+    playMovingRef.current = false;
+    const originPlayNode = createOriginPlayNode(settingsRef.current.pentagonRotation);
+    playNodesRef.current = { [ORIGIN_PLAY_NODE_ID]: originPlayNode };
+    currentPlayNodeIdRef.current = ORIGIN_PLAY_NODE_ID;
+    nextPlayNodeSerialRef.current = 1;
+    setCurrentFaceIndex(0);
+    setCurrentFaceRotation(0);
+    setCurrentChapterType(null);
+    setPlayPath([]);
+    setPlayNodes({ [ORIGIN_PLAY_NODE_ID]: originPlayNode });
+    setCurrentPlayNodeId(ORIGIN_PLAY_NODE_ID);
+    setLatestRevealedPlayNodeId(null);
+    setRevealedGateIds(new Set());
+    setRevealingGateIds(new Set());
+    setPlayMovingTargetTileId(null);
+    setPlayBlockedPromptVisible(false);
+    setMapPreviewMode(false);
+    setChaosActive(false);
+    setLastTopologyTransition(null);
+    setVisitedFaces(new Set([0]));
+    setPlayPaused(false);
+    setPauseDiceRolling(false);
+    setAppMode('play');
+  }, []);
 
   const cancelCameraFrame = () => {
     if (cameraFrameRef.current !== null) {
@@ -3887,7 +3049,6 @@ function MountedInfiniteNodeMapPrototype() {
   };
 
   const cameraCursorActive = cameraPanelMode !== null ||
-    playCameraState === 'prompting' ||
     playCameraState === 'requesting' ||
     playCameraState === 'selecting-device';
   const shouldHideSystemCursor = appMode === 'play' &&
@@ -3935,12 +3096,11 @@ function MountedInfiniteNodeMapPrototype() {
 
   return (
     <main
-      className={`${styles.viewport}${playPaused ? ` ${styles.paused}` : ''}${shouldHideSystemCursor ? ` ${styles.hideCursor}` : ''}${(devPanelOpen || typographyPanelOpen) ? ` ${styles.controlsVisible}` : ''}${settings.textDifferenceEnabled ? ` ${styles.textDifferenceEnabled}` : ''}`}
+      className={`${styles.viewport}${playPaused ? ` ${styles.paused}` : ''}${shouldHideSystemCursor ? ` ${styles.hideCursor}` : ''}${(devPanelOpen || typographyPanelOpen) ? ` ${styles.controlsVisible}` : ''}`}
       style={mapStyle}
       onPointerDown={(event) => {
-        if (appMode === 'play') {
-          updateCustomCursorTarget(event.clientX, event.clientY);
-        }
+        if (appMode === 'intro') return;
+        updateCustomCursorTarget(event.clientX, event.clientY);
         if (activeExperience) return;
         if (playPaused) {
           event.preventDefault();
@@ -3970,24 +3130,11 @@ function MountedInfiniteNodeMapPrototype() {
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
-        if (appMode === 'play') {
-          updateCustomCursorTarget(event.clientX, event.clientY);
-        }
+        if (appMode === 'intro') return;
+        updateCustomCursorTarget(event.clientX, event.clientY);
         if (activeExperience) return;
         lastPointerRef.current = { x: event.clientX, y: event.clientY };
-        if (appMode === 'intro' && !introSequencePlayed) {
-          holdMouseVisualShiftAtOrigin();
-          return;
-        }
-        const alphabetLocked = updateIntroAlphabetFocus(event.clientX, event.clientY);
-        const noclippingLocked = updateIntroNoclippingFocus(event.clientX, event.clientY);
-        const extraLocked = updateIntroExtraFocus(event.clientX, event.clientY);
-        const visualLocked = alphabetLocked || noclippingLocked || extraLocked;
-        if (visualLocked) {
-          holdMouseVisualShiftAtOrigin();
-        } else {
-          updateMouseVisualTarget(event.clientX, event.clientY);
-        }
+        updateMouseVisualTarget(event.clientX, event.clientY);
         const drag = dragRef.current;
         if (paused || !drag || drag.pointerId !== event.pointerId) return;
 
@@ -4079,69 +3226,8 @@ function MountedInfiniteNodeMapPrototype() {
         }
         startSnapFromNode(startNodeKey);
       }}
-      onPointerLeave={() => {
-        if (introAlphabetDwellTimeoutRef.current !== null) {
-          window.clearTimeout(introAlphabetDwellTimeoutRef.current);
-          introAlphabetDwellTimeoutRef.current = null;
-        }
-        introAlphabetManifestoVisibleRef.current = false;
-        setIntroAlphabetManifestoVisible(false);
-        setIntroAlphabetManifestoExiting(false);
-        setHoveredChapter((chapter) => (chapter === 'alphabet' ? null : chapter));
-        setIntroAlphabetTargetProgress(0);
-        if (introNoclippingDwellTimeoutRef.current !== null) {
-          window.clearTimeout(introNoclippingDwellTimeoutRef.current);
-          introNoclippingDwellTimeoutRef.current = null;
-        }
-        introNoclippingManifestoVisibleRef.current = false;
-        setIntroNoclippingManifestoVisible(false);
-        setIntroNoclippingManifestoExiting(false);
-        setHoveredChapter((chapter) => (chapter === 'noclipping' ? null : chapter));
-        setIntroNoclippingTargetProgress(0);
-        if (introExtraFocusDwellTimeoutRef.current !== null) {
-          window.clearTimeout(introExtraFocusDwellTimeoutRef.current);
-          introExtraFocusDwellTimeoutRef.current = null;
-        }
-        if (introExtraFocusExitTimeoutRef.current !== null) {
-          window.clearTimeout(introExtraFocusExitTimeoutRef.current);
-          introExtraFocusExitTimeoutRef.current = null;
-        }
-        introExtraFocusManifestoVisibleRef.current = false;
-        setIntroExtraFocusManifestoVisible(false);
-        setIntroExtraFocusManifestoExiting(false);
-        setHoveredChapter((chapter) => (chapter && EXTRA_INTRO_FOCUS_CHAPTERS.includes(chapter as (typeof EXTRA_INTRO_FOCUS_CHAPTERS)[number]) ? null : chapter));
-        setIntroExtraFocusTargetProgress(0);
-        introExtraFocusChapterRef.current = null;
-        setIntroExtraFocusChapter(null);
-        holdMouseVisualShiftAtOrigin();
-      }}
       onWheel={(event) => {
-        if (activeExperience && activeExperience !== 'noise') return;
-        if (appMode === 'intro') {
-          if (!introSequencePlayed) return;
-          event.preventDefault();
-          cancelCameraFrame();
-          cancelMotionFrame();
-
-          const currentOffset = offsetRef.current;
-          const currentViewport = viewportRef.current;
-          const currentDisplayScale = displayScaleRef.current;
-          const startY = getIntroStartOffsetY(currentViewport, currentDisplayScale);
-          const targetY = currentViewport.height / 2 - INTRO_SCROLL_EXTRA_Y * currentDisplayScale;
-          const travelDirection = targetY >= startY ? 1 : -1;
-          const wheelDirection = event.deltaY >= 0 ? 1 : -1;
-          const nextY = clampBetween(
-            currentOffset.y + wheelDirection * travelDirection * Math.abs(event.deltaY) * INTRO_SCROLL_SPEED,
-            startY,
-            targetY,
-          );
-
-          setCameraOffset({
-            x: currentOffset.x,
-            y: nextY,
-          }, false);
-          return;
-        }
+        if (appMode === 'intro' || (activeExperience && activeExperience !== 'noise')) return;
         if (paused) return;
         event.preventDefault();
         cancelCameraFrame();
@@ -4187,37 +3273,6 @@ function MountedInfiniteNodeMapPrototype() {
           />
         )}
 
-        {appMode === 'intro' && settings.showPentagonGuide && nodes.map((node) => (
-          <PentagonGuide
-            key={`pentagon-guide-${node.key}`}
-            node={node}
-            pentagonUnit={pentagonUnit}
-          />
-        ))}
-
-        {appMode === 'intro' && showChapters && edgeGateList.map((gate) => (
-          <ChapterGate
-            key={gate.id}
-            direction={gate.direction}
-            chapter={gate.chapter}
-            x={gate.x}
-            y={gate.y}
-            explored={gate.explored}
-            active={false}
-            onClick={undefined}
-            settings={settings}
-            revealing={false}
-            previewOpacity={1}
-            intro={false}
-            introAnimated={false}
-            hovered={false}
-            introFocus={false}
-            introHoverEnabled={false}
-            onHoverChapter={setHoveredChapter}
-            sequenceIndex={0}
-          />
-        ))}
-
         {appMode === 'play' && !mapPreviewMode && showChapters && playTopologyGates.map((gate) => {
           const revealing = revealingGateIds.has(gate.stableId);
           const revealed = revealedGateIds.has(gate.stableId);
@@ -4242,43 +3297,10 @@ function MountedInfiniteNodeMapPrototype() {
               settings={settings}
               revealing={revealing}
               previewOpacity={previewOpacity}
-              intro={false}
-              introAnimated={false}
-              hovered={false}
-              introFocus={false}
-              introHoverEnabled={false}
-              onHoverChapter={setHoveredChapter}
               sequenceIndex={gate.revealIndex}
             />
           );
         })}
-
-        {appMode === 'intro' && showChapters && gateList.map((gate) => (
-          <ChapterGate
-            key={gate.id}
-            direction={gate.direction}
-            chapter={gate.chapter}
-            x={gate.x}
-            y={gate.y}
-            explored={gate.explored}
-            active={false}
-            onClick={undefined}
-            settings={settings}
-            revealing={false}
-            previewOpacity={1}
-            intro={true}
-            introAnimated={!introSequencePlayed && gate.sourceKey === ORIGIN_KEY}
-            hovered={introSequencePlayed && hoveredChapter === gate.chapter.id}
-            introFocus={introSequencePlayed && (
-              (gate.chapter.id === 'alphabet' && (hoveredChapter === 'alphabet' || introAlphabetManifestoExiting)) ||
-              (gate.chapter.id === 'noclipping' && (hoveredChapter === 'noclipping' || introNoclippingManifestoExiting)) ||
-              (introExtraFocusChapter === gate.chapter.id && (hoveredChapter === gate.chapter.id || introExtraFocusManifestoExiting))
-            )}
-            introHoverEnabled={introSequencePlayed}
-            onHoverChapter={setHoveredChapter}
-            sequenceIndex={NODE_DIRECTIONS.indexOf(gate.direction)}
-          />
-        ))}
 
         {appMode === 'play' && !mapPreviewMode && playTopologyNodes.map(({ tile, node }) => (
           <MapNode
@@ -4287,45 +3309,6 @@ function MountedInfiniteNodeMapPrototype() {
             current={tile.nodeId === currentPlayNodeId}
             snapped={(tile.nodeId === currentPlayNodeId && !playMovingTargetTileId) || tile.id === playMovingTargetTileId}
             revealing={tile.nodeId === latestRevealedPlayNodeId}
-            introAnimated={false}
-            introOrigin={false}
-            mirrorOpened={mirrorOpened}
-            cameraStarted={cameraStarted}
-            cameraError={cameraError}
-            videoRef={mirrorVideoRef}
-            onOpenMirror={() => setMirrorOpened(true)}
-            onStartCamera={startIntroMirrorCamera}
-            activeMirrorChapterType={node.key === activeMirrorNodeKey ? activeMirrorChapterType : null}
-            dimensionCameraStarted={dimensionCameraStarted}
-            dimensionCameraError={dimensionCameraError}
-            dimensionPhase={dimensionPhase}
-          dimensionVideoRef={dimensionVideoRef}
-          dimensionCanvasRef={dimensionCanvasRef}
-          onStartDimensionCamera={startDimensionCamera}
-          onChangeCamera={changeCamera}
-          onChapterNodeClick={tile.depth === 0 && currentChapterType ? handleChapterNodeClick : undefined}
-            showDots={showDots}
-            settings={settings}
-            flickerTime={flickerTime}
-            previewOnly={mapPreviewMode || tile.nodeId === null || tile.previewOnly}
-          />
-        ))}
-
-        {appMode === 'intro' && nodes.map((node) => (
-          <MapNode
-            key={node.key}
-            node={node}
-            current={node.key === currentKey}
-            snapped={false}
-            revealing={false}
-            introAnimated={!introSequencePlayed && node.key === ORIGIN_KEY}
-            introOrigin={node.key === ORIGIN_KEY}
-            mirrorOpened={mirrorOpened}
-            cameraStarted={cameraStarted}
-            cameraError={cameraError}
-            videoRef={mirrorVideoRef}
-            onOpenMirror={() => setMirrorOpened(true)}
-            onStartCamera={startIntroMirrorCamera}
             activeMirrorChapterType={node.key === activeMirrorNodeKey ? activeMirrorChapterType : null}
             dimensionCameraStarted={dimensionCameraStarted}
             dimensionCameraError={dimensionCameraError}
@@ -4334,11 +3317,11 @@ function MountedInfiniteNodeMapPrototype() {
             dimensionCanvasRef={dimensionCanvasRef}
             onStartDimensionCamera={startDimensionCamera}
             onChangeCamera={changeCamera}
-            onChapterNodeClick={undefined}
+            onChapterNodeClick={tile.depth === 0 && currentChapterType ? handleChapterNodeClick : undefined}
             showDots={showDots}
             settings={settings}
             flickerTime={flickerTime}
-            previewOnly={false}
+            previewOnly={mapPreviewMode || tile.nodeId === null || tile.previewOnly}
           />
         ))}
 
@@ -4365,6 +3348,18 @@ function MountedInfiniteNodeMapPrototype() {
           </div>
         )}
       </div>
+
+      {appMode === 'intro' && (
+        <IntroScene
+          viewport={viewport}
+          playReferenceScale={getViewportFitScale(INTRO_DESIGN_VIEWPORT)}
+          settings={settings}
+          showDots={showDots}
+          showChapters={showChapters}
+          starting={introStarting}
+          onEnterPlay={enterPlay}
+        />
+      )}
 
       {appMode === 'play' && !activeExperience && (
         <>
@@ -4419,13 +3414,9 @@ function MountedInfiniteNodeMapPrototype() {
         </>
       )}
 
-      <ModeChrome
-        mode={appMode}
-        animated={appMode === 'intro' && !introSequencePlayed}
-        blocked={appMode === 'play' && playBlockedPromptVisible}
-        pausedRoll={playPaused}
-        settings={settings}
-      />
+      {appMode === 'play' && (
+        <PlayHint blocked={playBlockedPromptVisible} pausedRoll={playPaused} />
+      )}
 
       {playIdleClockVisible && (
         <PlayIdleClock time={playIdleClockTime} />
@@ -4433,7 +3424,6 @@ function MountedInfiniteNodeMapPrototype() {
 
       {cameraPanelMode && (
         <CameraSelectionPanel
-          mode={cameraPanelMode}
           devices={cameraDevices}
           selectedDeviceId={selectedCameraDeviceId}
           cameraState={playCameraState}
@@ -4443,17 +3433,9 @@ function MountedInfiniteNodeMapPrototype() {
             setSelectedCameraDeviceId(deviceId);
             setSelectedCameraLabel(cameraDevices.find((device) => device.deviceId === deviceId)?.label ?? '');
           }}
-          onContinue={() => void requestPlayCameraOnce({ skipContinuityTip: true, forceSelection: true })}
           onUseSelected={() => void chooseCameraDevice(selectedCameraDeviceId)}
-          onUseDefault={() => void useDefaultCamera()}
+          onUseDefault={() => void selectDefaultCamera()}
           onRefreshDevices={() => void refreshCameraDevices()}
-          onClose={() => {
-            setCameraPanelMode(null);
-            if (playCameraState === 'prompting' || playCameraState === 'selecting-device') {
-              playCameraStateRef.current = cameraStreamRef.current ? 'ready' : 'idle';
-              setPlayCameraState(cameraStreamRef.current ? 'ready' : 'idle');
-            }
-          }}
         />
       )}
 
@@ -5709,14 +4691,6 @@ function MapNode({
   current,
   snapped,
   revealing,
-  introAnimated,
-  introOrigin,
-  mirrorOpened,
-  cameraStarted,
-  cameraError,
-  videoRef,
-  onOpenMirror,
-  onStartCamera,
   activeMirrorChapterType,
   dimensionCameraStarted,
   dimensionCameraError,
@@ -5735,14 +4709,6 @@ function MapNode({
   current: boolean;
   snapped: boolean;
   revealing: boolean;
-  introAnimated: boolean;
-  introOrigin: boolean;
-  mirrorOpened: boolean;
-  cameraStarted: boolean;
-  cameraError: string | null;
-  videoRef: RefObject<HTMLVideoElement | null>;
-  onOpenMirror: () => void;
-  onStartCamera: () => void;
   activeMirrorChapterType: ChapterId | null;
   dimensionCameraStarted: boolean;
   dimensionCameraError: string | null;
@@ -5758,7 +4724,6 @@ function MapNode({
   previewOnly: boolean;
 }) {
   const mirrorOpacity = getMirrorOpacity(node.coord, settings, flickerTime);
-  const showIntroMirror = !previewOnly && introOrigin && mirrorOpened;
   const showDimensionMirror = !previewOnly && activeMirrorChapterType === 'dimension';
   const isChapterNode = Boolean(node.chapterType && node.chapterType !== 'home');
   const canClickChapterNode = Boolean(onChapterNodeClick && isChapterNode);
@@ -5771,14 +4736,6 @@ function MapNode({
       }}
       aria-label={`node ${node.coord.q}, ${node.coord.r}`}
     >
-      {showIntroMirror && (
-        <IntroMirror
-          cameraStarted={cameraStarted}
-          cameraError={cameraError}
-          videoRef={videoRef}
-          onStartCamera={onStartCamera}
-        />
-      )}
       {showDimensionMirror && (
         <DimensionMirror
           cameraStarted={dimensionCameraStarted}
@@ -5787,10 +4744,10 @@ function MapNode({
           videoRef={dimensionVideoRef}
           canvasRef={dimensionCanvasRef}
           onStartCamera={onStartDimensionCamera}
-          onChangeCamera={onChangeCamera}
+            onChangeCamera={onChangeCamera}
         />
       )}
-      {!previewOnly && !showIntroMirror && !showDimensionMirror && settings.showMirror && (
+      {!previewOnly && !showDimensionMirror && settings.showMirror && (
         <img
           className={styles.mirror}
           src={assetPath('/Mirror.png')}
@@ -5799,19 +4756,8 @@ function MapNode({
           style={{ opacity: mirrorOpacity }}
         />
       )}
-      {showDots && !showIntroMirror && !showDimensionMirror && (
-        introOrigin ? (
-          <button
-            type="button"
-            className={`${styles.introDotButton}${introAnimated ? ` ${styles.introDotAnimated}` : ''}`}
-            onClick={onOpenMirror}
-            aria-label="Open intro mirror"
-          >
-            <svg className={styles.dot} viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r={current ? 7 : 6.5} />
-            </svg>
-          </button>
-        ) : canClickChapterNode ? (
+      {showDots && !showDimensionMirror && (
+        canClickChapterNode ? (
           <button
             type="button"
             className={`${styles.nodeDotButton}${node.chapterType === 'alphabet' ? ` ${styles.alphabetNodeButton}` : ''}`}
@@ -5823,13 +4769,13 @@ function MapNode({
             }}
             aria-label={`${node.chapterType} node`}
           >
-            <svg className={`${styles.dot}${introAnimated ? ` ${styles.introDotAnimated}` : ''}`} viewBox="0 0 16 16" aria-hidden="true">
+            <svg className={styles.dot} viewBox="0 0 16 16" aria-hidden="true">
               <circle cx="8" cy="8" r={current ? 7 : 6.5} />
             </svg>
           </button>
         ) : (
           <svg
-            className={`${styles.dot}${introAnimated ? ` ${styles.introDotAnimated}` : ''}`}
+            className={styles.dot}
             data-noise-chapter={node.chapterType ?? undefined}
             viewBox="0 0 16 16"
             aria-hidden="true"
@@ -5839,48 +4785,6 @@ function MapNode({
         )
       )}
     </section>
-  );
-}
-
-function IntroMirror({
-  cameraStarted,
-  cameraError,
-  videoRef,
-  onStartCamera,
-}: {
-  cameraStarted: boolean;
-  cameraError: string | null;
-  videoRef: RefObject<HTMLVideoElement | null>;
-  onStartCamera: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={styles.introMirror}
-      onClick={onStartCamera}
-      aria-label={cameraStarted ? 'Intro mirror camera active' : 'Start intro mirror camera'}
-    >
-      {cameraStarted && (
-        <div className={styles.introMirrorVideoMask}>
-          <video
-            ref={videoRef}
-            className={styles.introMirrorVideo}
-            autoPlay
-            playsInline
-            muted
-          />
-        </div>
-      )}
-      <img
-        className={styles.introMirrorImage}
-        src={assetPath(cameraStarted ? '/Mirror-frame.png' : '/Mirror.png')}
-        alt=""
-        draggable={false}
-      />
-      {cameraError && (
-        <span className={styles.introCameraError}>{cameraError}</span>
-      )}
-    </button>
   );
 }
 
@@ -5948,31 +4852,25 @@ function DimensionMirror({
 }
 
 function CameraSelectionPanel({
-  mode,
   devices,
   selectedDeviceId,
   cameraState,
   cameraError,
   cameraDeviceStatus,
   onSelectedDeviceChange,
-  onContinue,
   onUseSelected,
   onUseDefault,
   onRefreshDevices,
-  onClose,
 }: {
-  mode: CameraPanelMode;
   devices: CameraDeviceOption[];
   selectedDeviceId: string;
   cameraState: CameraState;
   cameraError: string | null;
   cameraDeviceStatus: string;
   onSelectedDeviceChange: (deviceId: string) => void;
-  onContinue: () => void;
   onUseSelected: () => void;
   onUseDefault: () => void;
   onRefreshDevices: () => void;
-  onClose: () => void;
 }) {
   const requesting = cameraState === 'requesting';
 
@@ -5983,78 +4881,47 @@ function CameraSelectionPanel({
       onClick={(event) => event.stopPropagation()}
       role="dialog"
       aria-modal="true"
-      aria-label={mode === 'continuity-tip' ? 'Use iPhone as camera' : 'Choose Camera'}
+      aria-label="Choose Camera"
     >
       <section className={styles.cameraSelectionPanel}>
-        {mode === 'continuity-tip' ? (
-          <>
-            <h2>推荐使用 iPhone 摄像头</h2>
-            <ol>
-              <li>打开 iPhone 设置 → 通用 → AirPlay 与连续互通 → 开启连续互通摄像头。</li>
-              <li>确保 Mac 和 iPhone 使用同一个 Apple ID。</li>
-              <li>打开 Wi-Fi 和蓝牙。</li>
-              <li>让 iPhone 靠近 Mac。</li>
-              <li>在浏览器摄像头权限里选择 iPhone / Continuity Camera。</li>
-            </ol>
-            <p>
-              Use iPhone as camera: Enable Continuity Camera on iPhone, keep Wi-Fi and Bluetooth on,
-              place iPhone near your Mac, then select iPhone / Continuity Camera as the video input.
-            </p>
-            <div className={styles.cameraSelectionActions}>
-              <button type="button" onClick={onContinue} disabled={requesting}>
-                继续选择摄像头
-                <br />
-                Continue to camera selection
-              </button>
-              <button type="button" onClick={onClose} disabled={requesting}>
-                稍后
-                <br />
-                Later
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <h2>选择摄像头</h2>
-            <p>
-              如果你正在使用 Mac，可以优先选择 iPhone / Continuity Camera。
-              <br />
-              If you are on Mac, choose iPhone / Continuity Camera if available.
-            </p>
-            <select
-              value={selectedDeviceId}
-              onChange={(event) => onSelectedDeviceChange(event.target.value)}
-              disabled={requesting || devices.length === 0}
-            >
-              {devices.length ? devices.map((device, index) => (
-                <option key={device.deviceId || index} value={device.deviceId}>
-                  {device.label || `Camera ${index + 1}`}
-                </option>
-              )) : (
-                <option value="">Camera 1</option>
-              )}
-            </select>
-            {cameraDeviceStatus && <p className={styles.cameraDeviceStatus}>{cameraDeviceStatus}</p>}
-            {cameraError && <p className={styles.cameraSelectionError}>{cameraError}</p>}
-            <div className={styles.cameraSelectionActions}>
-              <button type="button" onClick={onUseSelected} disabled={requesting || !selectedDeviceId}>
-                使用此摄像头
-                <br />
-                Use this camera
-              </button>
-              <button type="button" onClick={onUseDefault} disabled={requesting}>
-                使用默认摄像头
-                <br />
-                Use default camera
-              </button>
-              <button type="button" onClick={onRefreshDevices} disabled={requesting}>
-                刷新摄像头列表
-                <br />
-                Refresh cameras
-              </button>
-            </div>
-          </>
-        )}
+        <h2>选择摄像头</h2>
+        <p>
+          如果你正在使用 Mac，可以优先选择 iPhone / Continuity Camera。
+          <br />
+          If you are on Mac, choose iPhone / Continuity Camera if available.
+        </p>
+        <select
+          value={selectedDeviceId}
+          onChange={(event) => onSelectedDeviceChange(event.target.value)}
+          disabled={requesting || devices.length === 0}
+        >
+          {devices.length ? devices.map((device, index) => (
+            <option key={device.deviceId || index} value={device.deviceId}>
+              {device.label || `Camera ${index + 1}`}
+            </option>
+          )) : (
+            <option value="">Camera 1</option>
+          )}
+        </select>
+        {cameraDeviceStatus && <p className={styles.cameraDeviceStatus}>{cameraDeviceStatus}</p>}
+        {cameraError && <p className={styles.cameraSelectionError}>{cameraError}</p>}
+        <div className={styles.cameraSelectionActions}>
+          <button type="button" onClick={onUseSelected} disabled={requesting || !selectedDeviceId}>
+            使用此摄像头
+            <br />
+            Use this camera
+          </button>
+          <button type="button" onClick={onUseDefault} disabled={requesting}>
+            使用默认摄像头
+            <br />
+            Use default camera
+          </button>
+          <button type="button" onClick={onRefreshDevices} disabled={requesting}>
+            刷新摄像头列表
+            <br />
+            Refresh cameras
+          </button>
+        </div>
       </section>
     </div>
   );
@@ -7400,90 +6267,26 @@ function NoclippingExperience({
   );
 }
 
-function ModeChrome({
-  mode,
-  animated,
-  blocked,
-  pausedRoll,
-  settings,
-}: {
-  mode: AppMode;
-  animated: boolean;
-  blocked: boolean;
-  pausedRoll: boolean;
-  settings: PrototypeSettings;
-}) {
-  const chromeStyle = {
-    '--intro-delay': `${INTRO_SEQUENCE_MS - INTRO_CHROME_FADE_MS}ms`,
-  } as CSSProperties;
-
+function PlayHint({ blocked, pausedRoll }: { blocked: boolean; pausedRoll: boolean }) {
   return (
-    <>
-      {mode === 'intro' && (
+    <div className={`${styles.modeHint}${pausedRoll ? ` ${styles.introBreathingHint}` : ''}${blocked ? ` ${styles.blockedHint}` : ''}`}>
+      {pausedRoll ? (
         <>
-          <div
-            className={`${styles.introInfo}${animated ? ` ${styles.introChromeAnimated}` : ''}`}
-            style={chromeStyle}
-          >
-            <span className={`${styles.chromeEnglish} ${styles.infoLabel}`} data-typo-scope="intro.infoLabel">info</span>
-            <div className={styles.introInfoText} aria-hidden="true">
-              <p className={styles.infoChinese} data-typo-scope="intro.preface.zh">
-                {settings.prefaceZh}
-              </p>
-              <p className={styles.infoEnglish} data-typo-scope="intro.preface.en">
-                {settings.prefaceEn}
-              </p>
-            </div>
-          </div>
-          <header
-            className={`${styles.introTitle}${animated ? ` ${styles.introChromeAnimated}` : ''}`}
-            style={chromeStyle}
-          >
-            <span className={styles.chromeChinese} data-typo-scope="intro.title.zh">镜中宣言</span>
-            <span className={styles.chromeEnglish} data-typo-scope="intro.title.en">Looking-Glass Manifesto</span>
-            <span className={styles.introTitleDetail} aria-hidden="true">
-              <span className={`${styles.chromeChinese} ${styles.introTitleDetailChinese}`} data-typo-scope="intro.titleText.zh">拟像从来都不是隐藏真理之物——隐藏了没有真理这回事的正是真理。拟像是真的。</span>
-              <span className={`${styles.chromeEnglish} ${styles.introTitleDetailEnglish}`} data-typo-scope="intro.titleText.en">The simulacrum is never what hides the truth - it is truth that hides the fact that there is none. The simulacrum is true.</span>
-            </span>
-          </header>
-          <footer
-            className={`${styles.introCopyright}${animated ? ` ${styles.introChromeAnimated}` : ''}`}
-            style={chromeStyle}
-          >
-            <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Meta-Data 2026</span>
-            <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Central Academy of Fine Arts</span>
-            <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Work by Nixuan Yang</span>
-            <span className={styles.chromeEnglish} data-typo-scope="intro.footer">© 2026 Nixuan Yang. All rights reserved.</span>
-          </footer>
+          <span className={styles.chromeChinese}>点击任意处掷骰子</span>
+          <span className={styles.chromeEnglish}>Click Anywhere to Roll</span>
+        </>
+      ) : blocked ? (
+        <>
+          <span className={styles.chromeChinese}>无法进入</span>
+          <span className={styles.chromeEnglish}>Unable to enter</span>
+        </>
+      ) : (
+        <>
+          <span className={styles.chromeChinese}>按 Esc 暂停</span>
+          <span className={styles.chromeEnglish}>Press Esc to Pause</span>
         </>
       )}
-      <div
-        className={`${styles.modeHint}${mode === 'intro' || pausedRoll ? ` ${styles.introBreathingHint}` : ''}${mode === 'play' && blocked ? ` ${styles.blockedHint}` : ''}${mode === 'intro' && animated ? ` ${styles.introChromeAnimated}` : ''}`}
-        style={mode === 'intro' ? chromeStyle : undefined}
-      >
-        {pausedRoll ? (
-          <>
-            <span className={styles.chromeChinese}>点击任意处掷骰子</span>
-            <span className={styles.chromeEnglish}>Click Anywhere to Roll</span>
-          </>
-        ) : mode === 'intro' ? (
-          <>
-            <span className={styles.chromeChinese} data-typo-scope="intro.hint.zh">按空格开始游戏</span>
-            <span className={styles.chromeEnglish} data-typo-scope="intro.hint.en">Press Space to Begin</span>
-          </>
-        ) : blocked ? (
-          <>
-            <span className={styles.chromeChinese}>无法进入</span>
-            <span className={styles.chromeEnglish}>Unable to enter</span>
-          </>
-        ) : (
-          <>
-            <span className={styles.chromeChinese}>按 Esc 暂停</span>
-            <span className={styles.chromeEnglish}>Press Esc to Pause</span>
-          </>
-        )}
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -7523,70 +6326,6 @@ function PlayIdleClock({ time }: { time: Date }) {
   );
 }
 
-function PentagonGuide({
-  node,
-  pentagonUnit,
-}: {
-  node: ExplorationNode;
-  pentagonUnit: PentagonUnit;
-}) {
-  const padding = Math.max(120, pentagonUnit.radius * 0.2);
-  const viewSize = (pentagonUnit.radius + padding) * 2;
-  const viewMin = -viewSize / 2;
-  const normalLength = Math.max(90, pentagonUnit.radius * 0.16);
-  const polygonPoints = pentagonUnit.vertices
-    .map((vertex) => `${vertex.x.toFixed(2)},${vertex.y.toFixed(2)}`)
-    .join(' ');
-  const edgeEntries = NODE_DIRECTIONS.map((direction) => pentagonUnit.edges[direction]);
-
-  return (
-    <svg
-      className={styles.pentagonGuide}
-      style={{
-        transform: `translate3d(${node.position.x}px, ${node.position.y}px, 0) translate(-50%, -50%)`,
-      }}
-      viewBox={`${viewMin} ${viewMin} ${viewSize} ${viewSize}`}
-      aria-hidden="true"
-    >
-      <polygon className={styles.pentagonGuidePolygon} points={polygonPoints} />
-      {pentagonUnit.vertices.map((vertex, index) => (
-        <circle
-          key={`vertex-${index}`}
-          className={styles.pentagonGuideVertex}
-          cx={vertex.x}
-          cy={vertex.y}
-          r={7}
-        />
-      ))}
-      {edgeEntries.map((edge) => (
-        <g key={edge.direction}>
-          <line
-            className={styles.pentagonGuideEdge}
-            x1={edge.start.x}
-            y1={edge.start.y}
-            x2={edge.end.x}
-            y2={edge.end.y}
-          />
-          <circle
-            className={styles.pentagonGuideMidpoint}
-            cx={edge.midpoint.x}
-            cy={edge.midpoint.y}
-            r={8}
-          />
-          <line
-            className={styles.pentagonGuideNormal}
-            x1={edge.midpoint.x}
-            y1={edge.midpoint.y}
-            x2={edge.midpoint.x + edge.normal.x * normalLength}
-            y2={edge.midpoint.y + edge.normal.y * normalLength}
-          />
-        </g>
-      ))}
-      <circle className={styles.pentagonGuideCenter} cx={0} cy={0} r={9} />
-    </svg>
-  );
-}
-
 function ChapterGate({
   direction,
   chapter,
@@ -7598,12 +6337,6 @@ function ChapterGate({
   settings,
   revealing,
   previewOpacity,
-  intro,
-  introAnimated,
-  hovered,
-  introFocus,
-  introHoverEnabled,
-  onHoverChapter,
   sequenceIndex,
 }: {
   direction: NodeDirection;
@@ -7616,44 +6349,20 @@ function ChapterGate({
   settings: PrototypeSettings;
   revealing: boolean;
   previewOpacity: number;
-  intro: boolean;
-  introAnimated: boolean;
-  hovered: boolean;
-  introFocus: boolean;
-  introHoverEnabled: boolean;
-  onHoverChapter: (chapter: ChapterId | null) => void;
   sequenceIndex: number;
 }) {
-  const introRestoreScale = intro ? INTRO_RESTORED_VISUAL_SCALE : 1;
-  const width = CHAPTER_VISUAL_WIDTH[chapter.id] * NODE_LAYOUT.titleScale * settings.globalScale * settings.chapterScale * INTRO_CHAPTER_SCALE * introRestoreScale;
-  const aspect = getImageAspect(chapter.id);
-  const height = width * aspect;
-  const manifesto = getChapterManifestoText(chapter.id, settings);
-  const manifestoOffset = getChapterManifestoOffset(chapter.id, settings);
-  const manifestoOffsetX = settings.chapterManifestoOffsetX + manifestoOffset.x;
-  const manifestoOffsetY = settings.chapterManifestoOffsetY + manifestoOffset.y;
-  const manifestoWidth = getChapterManifestoWidth(chapter.id, settings);
-  const canHoverIntro = intro &&
-    introHoverEnabled &&
-    chapter.id !== 'alphabet' &&
-    chapter.id !== 'noclipping' &&
-    !EXTRA_INTRO_FOCUS_CHAPTERS.includes(chapter.id as (typeof EXTRA_INTRO_FOCUS_CHAPTERS)[number]);
+  const width = CHAPTER_VISUAL_WIDTH[chapter.id] * NODE_LAYOUT.titleScale * settings.globalScale * settings.chapterScale * CHAPTER_GATE_SCALE;
+  const height = width * getImageAspect(chapter.id);
 
   return (
     <button
       type="button"
-      className={`${styles.chapterGate}${active ? ` ${styles.activeGate}` : ''}${explored ? ` ${styles.exploredGate}` : ''}${revealing ? ` ${styles.revealingGate}` : ''}${intro ? ` ${styles.introGate}` : ''}${introAnimated ? ` ${styles.introGateAnimated}` : ''}${hovered ? ` ${styles.introChapterHovered}` : ''}${introFocus ? ` ${styles.introFocusGate}` : ''}${introFocus && chapter.id === 'noclipping' ? ` ${styles.noclippingFocusGate}` : ''}${introFocus && chapter.id === 'dimension' ? ` ${styles.dimensionFocusGate}` : ''}${introFocus && chapter.id === 'paradox' ? ` ${styles.paradoxFocusGate}` : ''}${introFocus && chapter.id === 'noise' ? ` ${styles.noiseFocusGate}` : ''}`}
+      className={`${styles.chapterGate}${active ? ` ${styles.activeGate}` : ''}${explored ? ` ${styles.exploredGate}` : ''}${revealing ? ` ${styles.revealingGate}` : ''}`}
       style={{
         '--gate-x': `${x}px`,
         '--gate-y': `${y}px`,
-        '--intro-delay': `${INTRO_DOT_DURATION_MS + sequenceIndex * INTRO_TITLE_STAGGER_MS}ms`,
         '--gate-reveal-delay': `${sequenceIndex * 80}ms`,
         '--preview-title-opacity': `${previewOpacity}`,
-        '--chapter-manifesto-current-offset-x': `${manifestoOffsetX}px`,
-        '--chapter-manifesto-current-offset-y': `${manifestoOffsetY}px`,
-        '--chapter-manifesto-current-width': `${manifestoWidth}mm`,
-        '--gate-half-width': `${width / 2}px`,
-        '--gate-half-height': `${height / 2}px`,
         width: `${width}px`,
         minHeight: `${height}px`,
         transform: 'translate3d(var(--gate-x), var(--gate-y), 0) translate(-50%, -50%)',
@@ -7662,79 +6371,13 @@ function ChapterGate({
         event.stopPropagation();
         onClick?.();
       }}
-      onMouseEnter={canHoverIntro ? () => onHoverChapter(chapter.id) : undefined}
-      onMouseLeave={canHoverIntro ? () => onHoverChapter(null) : undefined}
-      onFocus={canHoverIntro ? () => onHoverChapter(chapter.id) : undefined}
-      onBlur={canHoverIntro ? () => onHoverChapter(null) : undefined}
-      disabled={!active && !intro}
+      disabled={!active}
       aria-label={`${chapter.label} gate ${direction}`}
     >
-      <span className={styles.introChapterImage}>
+      <span className={styles.chapterGateImage}>
         <ChapterImage src={chapter.src} label={chapter.label} />
       </span>
-      {intro && (
-        <span
-          className={`${styles.manifestoText}${chapter.id === 'dimension' ? ` ${styles.dimensionManifestoText}` : ''}`}
-          aria-hidden={!hovered}
-        >
-          <span className={styles.manifestoChinese} data-typo-scope={`intro.manifesto.${chapter.id}.zh`}>{manifesto.zh}</span>
-          <span className={styles.manifestoEnglish} data-typo-scope={`intro.manifesto.${chapter.id}.en`}>{manifesto.en}</span>
-        </span>
-      )}
     </button>
-  );
-}
-
-function ChapterImage({
-  src,
-  label,
-}: {
-  src: string;
-  label: string;
-}) {
-  const resolvedSrc = assetPath(src);
-  const [status, setStatus] = useState<ImageLoadStatus>(() => chapterImageStatusCache.get(resolvedSrc) ?? 'loading');
-
-  useEffect(() => {
-    let cancelled = false;
-    setStatus(chapterImageStatusCache.get(resolvedSrc) ?? 'loading');
-    preloadChapterImage(resolvedSrc).then((nextStatus) => {
-      if (!cancelled) setStatus(nextStatus);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [resolvedSrc]);
-
-  if (status === 'failed') {
-    return (
-      <span className={styles.fallback}>
-        {label}
-        <br />
-        {resolvedSrc}
-      </span>
-    );
-  }
-
-  return (
-    <>
-      <img
-        className={`${styles.chapterImage}${status === 'loading' ? ` ${styles.imageLoading}` : ''}`}
-        src={resolvedSrc}
-        alt={label}
-        draggable={false}
-        onLoad={(event) => {
-          const image = event.currentTarget;
-          const nextStatus: ImageLoadStatus = image.naturalWidth > 0 && image.naturalHeight > 0 ? 'loaded' : 'failed';
-          chapterImageStatusCache.set(resolvedSrc, nextStatus);
-          setStatus(nextStatus);
-        }}
-        onError={() => {
-          chapterImageStatusCache.set(resolvedSrc, 'failed');
-          setStatus('failed');
-        }}
-      />
-    </>
   );
 }
 
@@ -7770,42 +6413,10 @@ function createMapStyle(settings: PrototypeSettings): CSSProperties {
     '--intro-title-detail-english-offset-x': `${settings.introTitleDetailEnglishOffsetX}px`,
     '--intro-title-detail-english-offset-y': `${settings.introTitleDetailEnglishOffsetY}px`,
     '--chapter-manifesto-text-size': `${settings.chapterManifestoTextSize}px`,
-    '--chapter-manifesto-offset-x': `${settings.chapterManifestoOffsetX}px`,
-    '--chapter-manifesto-offset-y': `${settings.chapterManifestoOffsetY}px`,
     '--top-hud-text-size': `${settings.topHudTextSize}px`,
     '--top-hud-offset-x': `${settings.topHudOffsetX}px`,
     '--top-hud-offset-y': `${settings.topHudOffsetY}px`,
   } as CSSProperties;
-}
-
-function getChapterManifestoText(chapter: ChapterId, settings: PrototypeSettings) {
-  switch (chapter) {
-    case 'alphabet':
-      return { zh: settings.alphabetManifestoZh, en: settings.alphabetManifestoEn };
-    case 'noclipping':
-      return { zh: settings.noclippingManifestoZh, en: settings.noclippingManifestoEn };
-    case 'dimension':
-      return { zh: settings.dimensionManifestoZh, en: settings.dimensionManifestoEn };
-    case 'paradox':
-      return { zh: settings.paradoxManifestoZh, en: settings.paradoxManifestoEn };
-    case 'noise':
-      return { zh: settings.noiseManifestoZh, en: settings.noiseManifestoEn };
-  }
-}
-
-function getChapterManifestoWidth(chapter: ChapterId, settings: PrototypeSettings) {
-  switch (chapter) {
-    case 'alphabet':
-      return settings.alphabetManifestoWidthMM;
-    case 'noclipping':
-      return settings.noclippingManifestoWidthMM;
-    case 'dimension':
-      return settings.dimensionManifestoWidthMM;
-    case 'paradox':
-      return settings.paradoxManifestoWidthMM;
-    case 'noise':
-      return settings.noiseManifestoWidthMM;
-  }
 }
 
 function getChapterOffset(direction: NodeDirection, settings: PrototypeSettings) {
@@ -7835,21 +6446,6 @@ function getChapterTitleOffset(chapter: ChapterId, settings: PrototypeSettings) 
       return { x: settings.paradoxOffsetX, y: settings.paradoxOffsetY };
     case 'noise':
       return { x: settings.noiseOffsetX, y: settings.noiseOffsetY };
-  }
-}
-
-function getChapterManifestoOffset(chapter: ChapterId, settings: PrototypeSettings) {
-  switch (chapter) {
-    case 'alphabet':
-      return { x: settings.alphabetManifestoOffsetX, y: settings.alphabetManifestoOffsetY };
-    case 'noclipping':
-      return { x: settings.noclippingManifestoOffsetX, y: settings.noclippingManifestoOffsetY };
-    case 'dimension':
-      return { x: settings.dimensionManifestoOffsetX, y: settings.dimensionManifestoOffsetY };
-    case 'paradox':
-      return { x: settings.paradoxManifestoOffsetX, y: settings.paradoxManifestoOffsetY };
-    case 'noise':
-      return { x: settings.noiseManifestoOffsetX, y: settings.noiseManifestoOffsetY };
   }
 }
 
@@ -8028,45 +6624,6 @@ function findActiveSnappedNode(
   return nearestDistance <= ACTIVE_SNAP_DISTANCE ? nearestKey : null;
 }
 
-function getOccupiedDirectionsForNode(
-  node: ExplorationNode,
-  edges: ExplorationEdge[],
-  nodesByKey: Record<string, ExplorationNode>,
-  pentagonUnit: PentagonUnit,
-): Set<NodeDirection> {
-  const slots = NODE_DIRECTIONS.map((direction) => {
-    const targetPosition = getPentagonTargetPosition(node.position, direction, pentagonUnit);
-    return {
-      direction,
-      midpoint: getMidpoint(node.position, targetPosition),
-    };
-  });
-  const occupied = new Set<NodeDirection>();
-
-  for (const edge of edges) {
-    if (edge.fromKey !== node.key && edge.toKey !== node.key) {
-      continue;
-    }
-
-    const from = nodesByKey[edge.fromKey];
-    const to = nodesByKey[edge.toKey];
-    if (!from || !to) continue;
-
-    const edgeMidpoint = getMidpoint(from.position, to.position);
-    const nearestSlot = slots
-      .filter((slot) => !occupied.has(slot.direction))
-      .sort((a, b) => (
-        distanceSquared(a.midpoint, edgeMidpoint) - distanceSquared(b.midpoint, edgeMidpoint)
-      ))[0];
-
-    if (nearestSlot) {
-      occupied.add(nearestSlot.direction);
-    }
-  }
-
-  return occupied;
-}
-
 function hasConnectedEdge(fromKey: string, toKey: string, edges: ExplorationEdge[]): boolean {
   return Boolean(findConnectedEdge(fromKey, toKey, edges));
 }
@@ -8081,37 +6638,6 @@ function findConnectedEdge(fromKey: string, toKey: string, edges: ExplorationEdg
         (edge.fromKey === toKey && edge.toKey === fromKey)
       )) ?? null
     : null;
-}
-
-function getUniqueEdges(edges: ExplorationEdge[]): ExplorationEdge[] {
-  const seen = new Set<string>();
-  const unique: ExplorationEdge[] = [];
-
-  for (const edge of edges) {
-    const key = edgePairKey(edge.fromKey, edge.toKey);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(edge);
-  }
-
-  return unique;
-}
-
-function edgePairKey(a: string, b: string): string {
-  return a < b ? `${a}|${b}` : `${b}|${a}`;
-}
-
-function distanceSquared(a: { x: number; y: number }, b: { x: number; y: number }): number {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  return dx * dx + dy * dy;
-}
-
-function getMidpoint(a: { x: number; y: number }, b: { x: number; y: number }): { x: number; y: number } {
-  return {
-    x: (a.x + b.x) / 2,
-    y: (a.y + b.y) / 2,
-  };
 }
 
 function getMirrorOpacity(coord: NodeCoord, settings: PrototypeSettings, time: number): number {
@@ -8194,12 +6720,8 @@ function getCameraFocusPoint(
 ): { x: number; y: number } {
   return {
     x: viewport.width / 2,
-    y: viewport.height / 2 + (forPlay ? 0 : INTRO_MAP_OFFSET_Y),
+    y: viewport.height / 2 + (forPlay ? 0 : MAP_FOCUS_OFFSET_Y),
   };
-}
-
-function getIntroStartOffsetY(viewport: { height: number }, displayScale: number): number {
-  return viewport.height / 2 + INTRO_MAP_OFFSET_Y + INTRO_MIRROR_AXIS_OFFSET_Y * displayScale;
 }
 
 function clampBetween(value: number, a: number, b: number): number {

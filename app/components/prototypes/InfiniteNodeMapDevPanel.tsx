@@ -28,7 +28,6 @@ const GROUPS: { title: string; fields: Field[]; open?: boolean }[] = [
   { title: '黑点', fields: ['nodeDotSizeMM', 'nodeDotOpacity'] },
   { title: '章节图', fields: ['chapterScale', 'safetyPadding', 'titleOpacity'] },
   { title: '文本显示', fields: [
-    'textDifferenceEnabled',
     'prefaceTextWidthMM',
     'alphabetManifestoWidthMM',
     'noclippingManifestoWidthMM',
@@ -169,7 +168,6 @@ const FIELD_LABELS: Record<Field, string> = {
   chapterScale: '章节比例',
   safetyPadding: '安全距离',
   titleOpacity: '章节透明',
-  textDifferenceEnabled: '差值反色',
   prefaceTextWidthMM: '前言栏宽',
   alphabetManifestoWidthMM: 'Alphabet栏宽',
   noclippingManifestoWidthMM: 'Noclip栏宽',
