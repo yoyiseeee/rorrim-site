@@ -7,13 +7,13 @@ import {
   useMotionValueEvent,
   useReducedMotion,
   useSpring,
-  type MotionStyle,
   type MotionValue,
   type Variants,
 } from 'framer-motion';
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -22,7 +22,7 @@ import {
 } from 'react';
 import { assetPath } from '../../utils/assetPath';
 import { ChapterImage, preloadChapterImage } from './ChapterImage';
-import { IntroTitleLetters, useIntroTitleLetters } from './IntroTitleLetters';
+import { getIntroChapterPaintSize, IntroTitleLetters, useIntroTitleLetters } from './IntroTitleLetters';
 import { useIntroPan } from './useIntroPan';
 import { useIntroTilt } from './useIntroTilt';
 import {
@@ -42,23 +42,25 @@ const INTRO_CHAPTER_TITLE_SCALE = 1.2;
 const INTRO_PENTAGON_SCALE = 2.033;
 // Center the artwork by its visible ink, including the uneven side titles.
 const INTRO_ARTWORK_X_OFFSET = -76;
-const INTRO_SIDE_GUTTER = 10;
 const INTRO_TOP_INSET = 72;
 const INTRO_BOTTOM_INSET = 26;
 const INTRO_ARTWORK_SCALE = 0.78 * INTRO_PENTAGON_SCALE;
 const INTRO_RABBIT_HOLE_RISE = 300;
 const INTRO_MIRROR_WIDTH = 810;
+const INTRO_CHAPTER_HOTSPOT_SCALE = 0.84;
 const INTRO_CHAPTER_DWELL_MS = 460;
 const INTRO_DWELL_DRIFT = 16;
-const INTRO_READING_PAN_SECONDS = 0.68;
-const INTRO_RETURN_PAN_SECONDS = 0.52;
+const INTRO_READING_LEAVE_MS = 180;
+const INTRO_READING_APPROACH_RADIUS = 62;
+const INTRO_READING_PAN_SECONDS = 0.62;
+const INTRO_RETURN_PAN_SECONDS = 0.48;
 const INTRO_WHEEL_PAN_SECONDS = 0.18;
 const INTRO_READING_GAP = 28;
 const INTRO_READING_INSET = 20;
 // Leave the opening manifesto header in the center of the upper margin.
 const INTRO_ALPHABET_COPY_X_OFFSET = -330;
 const POINTER_DEAD_ZONE = 16;
-const TITLE_TURN_SPRING = { stiffness: 210, damping: 23, mass: 0.72 };
+const TITLE_TURN_SPRING = { stiffness: 180, damping: 24, mass: 0.78, restDelta: 0.14, restSpeed: 0.9 };
 const REFERENCE_TITLE_SCALE = NODE_LAYOUT.titleScale * 1.75 * 1.58;
 const FRAME = createPentagonUnit({
   radius: 570 * INTRO_ARTWORK_SCALE,
@@ -76,10 +78,11 @@ const NO_PAN = { x: 0, y: 0 };
 
 type Point = { x: number; y: number };
 type Viewport = { width: number; height: number };
+type StageBounds = { left: number; top: number; scale: number };
 type ChapterDwell = { chapter: ChapterId; point: Point | null; timer: number };
 type ReadingSide = 'above' | 'left' | 'right';
 type ReadingPlacement = { anchor: Point; side: ReadingSide };
-type IntroReading = { chapter: ChapterId; ready: boolean };
+type IntroReading = { chapter: ChapterId; origin: Point | null; ready: boolean };
 
 const introVariants: Variants = {
   hidden: { opacity: 0 },
@@ -88,6 +91,16 @@ const introVariants: Variants = {
     transition: { delay, duration: TITLE_FADE, ease: 'easeOut' },
   }),
 };
+
+function isAlongReadingApproach(point: Point, origin: Point, destination: Point) {
+  const dx = destination.x - origin.x;
+  const dy = destination.y - origin.y;
+  const reach = dx * dx + dy * dy;
+  const projection = reach ? ((point.x - origin.x) * dx + (point.y - origin.y) * dy) / reach : 0;
+  const progress = Math.min(1, Math.max(0, projection));
+  return Math.hypot(point.x - origin.x - dx * progress, point.y - origin.y - dy * progress) <=
+    INTRO_READING_APPROACH_RADIUS;
+}
 
 function getReadingAnchor(center: Point, size: Point, pose: DOMMatrixReadOnly, copy: Point, side: ReadingSide): Point {
   const above = side === 'above';
@@ -156,12 +169,16 @@ export default function IntroScene({
   const sceneRef = useRef<HTMLElement>(null);
   const tiltRef = useRef<Point | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const stageBounds = useRef<StageBounds | null>(null);
   const cursorRef = useRef<Point | null>(null);
   const dwellRef = useRef<ChapterDwell | null>(null);
+  const leaveTimer = useRef<number | null>(null);
+  const reachedReading = useRef(false);
   const returningRef = useRef(false);
+  const recheckHoverAfterReturn = useRef(false);
   const wheelTargetRef = useRef<Point | null>(null);
   const pointerOnArtwork = useMotionValue<Point | null>(null);
-  const { x: panX, y: panY, xPx, yPx, move: panTo } = useIntroPan();
+  const { x: panX, y: panY, backdropX, backdropY, move: panTo } = useIntroPan();
   const [imagesReady, setImagesReady] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
   const [reading, setReading] = useState<IntroReading | null>(null);
@@ -215,14 +232,12 @@ export default function IntroScene({
     }
 
     const cursor = cursorRef.current;
-    if (!cursor) return;
-    const bounds = scroller.getBoundingClientRect();
-    const artworkScale = bounds.width / INTRO_DESIGN_VIEWPORT.width;
-    if (artworkScale <= 0) return;
+    const bounds = stageBounds.current;
+    if (!cursor || !bounds?.scale) return;
 
     pointerOnArtwork.set({
-      x: (cursor.x - bounds.left) / artworkScale - panX.get(),
-      y: (cursor.y - bounds.top) / artworkScale + scroller.scrollTop - panY.get(),
+      x: (cursor.x - bounds.left) / bounds.scale - panX.get(),
+      y: (cursor.y - bounds.top) / bounds.scale + scroller.scrollTop - panY.get(),
     });
   }, [panX, panY, pointerOnArtwork]);
 
@@ -231,10 +246,17 @@ export default function IntroScene({
     dwellRef.current = null;
   }, []);
 
+  const clearReadingLeave = useCallback(() => {
+    if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = null;
+  }, []);
+
   const dismissReading = useCallback(() => {
     if (returningRef.current || (!reading && !panX.get() && !panY.get())) return;
     returningRef.current = true;
+    recheckHoverAfterReturn.current = false;
     clearDwell();
+    clearReadingLeave();
     wheelTargetRef.current = null;
     setReading(null);
     setReturning(true);
@@ -243,13 +265,24 @@ export default function IntroScene({
       setReturning(false);
       updatePointerOnArtwork();
     });
-  }, [clearDwell, panTo, panX, panY, reading, updatePointerOnArtwork]);
+  }, [clearDwell, clearReadingLeave, panTo, panX, panY, reading, updatePointerOnArtwork]);
 
-  useEffect(() => clearDwell, [clearDwell]);
+  useEffect(() => () => {
+    clearDwell();
+    clearReadingLeave();
+  }, [clearDwell, clearReadingLeave]);
+
+  useLayoutEffect(() => {
+    const bounds = scrollerRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    stageBounds.current = { left: bounds.left, top: bounds.top, scale: bounds.width / INTRO_DESIGN_VIEWPORT.width };
+    updatePointerOnArtwork();
+  }, [viewport, updatePointerOnArtwork]);
 
   useLayoutEffect(() => {
     if (!starting) return;
     clearDwell();
+    clearReadingLeave();
     wheelTargetRef.current = null;
     const scrollTop = scrollerRef.current?.scrollTop ?? 0;
     let frame = 0;
@@ -259,7 +292,7 @@ export default function IntroScene({
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [clearDwell, onEnterPlay, panTo, rabbitHoleY, starting]);
+  }, [clearDwell, clearReadingLeave, onEnterPlay, panTo, rabbitHoleY, starting]);
 
   const readingChapter = reading?.chapter;
 
@@ -318,19 +351,65 @@ export default function IntroScene({
   useEffect(() => {
     if (!isPresent || !copyVisible) return;
 
+    const scroller = scrollerRef.current;
+    let frame: number | null = null;
+    let pointerTarget: Element | null = null;
+
+    const readPointer = () => {
+      frame = null;
+      if (!reading && !returningRef.current) updatePointerOnArtwork();
+      const cursor = cursorRef.current;
+      const bounds = stageBounds.current;
+      if (!reading || !cursor || !bounds?.scale) return;
+
+      const hotspot = pointerTarget?.closest<HTMLButtonElement>('[data-intro-hotspot]');
+      const inReading = hotspot?.dataset.introHotspot === reading.chapter ||
+        pointerTarget?.closest('[data-intro-description-ready]')?.getAttribute('data-intro-description') === reading.chapter;
+      if (reading.ready && inReading) reachedReading.current = true;
+      const viewPoint = { x: (cursor.x - bounds.left) / bounds.scale, y: (cursor.y - bounds.top) / bounds.scale };
+      const crossingToReading = reading.origin && !reachedReading.current &&
+        isAlongReadingApproach(viewPoint, reading.origin, STAGE_CENTER);
+      const switchingChapter = reading.ready && hotspot && !hotspot.disabled;
+      if (inReading || crossingToReading || switchingChapter) {
+        clearReadingLeave();
+      } else if (leaveTimer.current === null) {
+        leaveTimer.current = window.setTimeout(dismissReading, INTRO_READING_LEAVE_MS);
+      }
+    };
+
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse' && (phase !== 'scattered' || tiltRef.current)) return;
       cursorRef.current = { x: event.clientX, y: event.clientY };
-      updatePointerOnArtwork();
+      if (returningRef.current && event.pointerType === 'mouse') recheckHoverAfterReturn.current = true;
+      pointerTarget = event.target instanceof Element ? event.target : null;
+      if (frame === null) frame = window.requestAnimationFrame(readPointer);
+    };
+
+    const leaveCanvas = () => {
+      cursorRef.current = null;
+      recheckHoverAfterReturn.current = false;
+      clearDwell();
+      if (reading) dismissReading();
+    };
+    const onPointerLeave = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') leaveCanvas();
+    };
+    const onWindowOut = (event: PointerEvent) => {
+      if (!event.relatedTarget) onPointerLeave(event);
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
-    return () => window.removeEventListener('pointermove', onPointerMove);
-  }, [copyVisible, isPresent, phase, updatePointerOnArtwork]);
-
-  useEffect(() => {
-    updatePointerOnArtwork();
-  }, [viewport, updatePointerOnArtwork]);
+    window.addEventListener('pointerout', onWindowOut, { passive: true });
+    window.addEventListener('blur', leaveCanvas);
+    scroller?.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerout', onWindowOut);
+      window.removeEventListener('blur', leaveCanvas);
+      scroller?.removeEventListener('pointerleave', onPointerLeave);
+    };
+  }, [clearDwell, clearReadingLeave, copyVisible, dismissReading, isPresent, phase, reading, updatePointerOnArtwork]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -357,6 +436,8 @@ export default function IntroScene({
     if (!title) return;
     const timer = window.setTimeout(() => {
       dwellRef.current = null;
+      clearReadingLeave();
+      reachedReading.current = false;
       wheelTargetRef.current = null;
       const artwork = sceneRef.current?.querySelector(`[data-intro-chapter="${chapter}"] [data-intro-artwork]`);
       const copy = sceneRef.current?.querySelector<HTMLElement>(`[data-intro-description="${chapter}"]`);
@@ -366,14 +447,34 @@ export default function IntroScene({
       const side = title.direction === 'up' ? 'above' : title.edge.normal.x > 0 ? 'right' : 'left';
       const anchor = getReadingAnchor(title.center, { x: title.width, y: title.height }, pose,
         { x: copy.offsetWidth, y: copy.offsetHeight }, side);
+      const bounds = stageBounds.current;
+      const origin = point && bounds?.scale
+        ? { x: (point.x - bounds.left) / bounds.scale, y: (point.y - bounds.top) / bounds.scale }
+        : null;
+      const session = { chapter, origin, ready: false };
       setReadingPlacements((previous) => ({ ...previous, [chapter]: { anchor, side } }));
-      setReading({ chapter, ready: false });
+      setReading(session);
       const scrollTop = scrollerRef.current?.scrollTop ?? 0;
       panTo({ x: STAGE_CENTER.x - title.center.x, y: STAGE_CENTER.y + scrollTop - title.center.y },
-        INTRO_READING_PAN_SECONDS, () => setReading({ chapter, ready: true }));
+        INTRO_READING_PAN_SECONDS, () => setReading({ ...session, ready: true }));
     }, INTRO_CHAPTER_DWELL_MS);
     dwellRef.current = { chapter, point, timer };
   };
+
+  const resumeHover = useEffectEvent(() => {
+    const cursor = cursorRef.current;
+    if (!cursor) return;
+    const hotspot = document.elementFromPoint(cursor.x, cursor.y)?.closest<HTMLButtonElement>('[data-intro-hotspot]');
+    const chapter = hotspot?.dataset.introHotspot as ChapterId | undefined;
+    if (chapter && !hotspot?.disabled) pointAt(chapter, cursor);
+  });
+
+  useEffect(() => {
+    if (returning || !recheckHoverAfterReturn.current) return;
+    recheckHoverAfterReturn.current = false;
+    const frame = window.requestAnimationFrame(() => resumeHover());
+    return () => window.cancelAnimationFrame(frame);
+  }, [returning]);
 
   const pointAway = (chapter: ChapterId) => {
     if (dwellRef.current?.chapter === chapter) clearDwell();
@@ -400,6 +501,7 @@ export default function IntroScene({
       updatePointerOnArtwork();
     }
     clearDwell();
+    clearReadingLeave();
     wheelTargetRef.current = null;
     setReading(null);
     const target = pointerOnArtwork.get() ?? {
@@ -422,7 +524,6 @@ export default function IntroScene({
     transform: `translate(-50%, -50%) scale(${scale})`,
     '--intro-stage-width': `${INTRO_DESIGN_VIEWPORT.width}px`,
     '--intro-stage-height': `${INTRO_DESIGN_VIEWPORT.height}px`,
-    '--intro-side-gutter': `${INTRO_SIDE_GUTTER}px`,
     '--intro-dot-size': `calc(var(--dot-size) * ${playReferenceScale})`,
   } as CSSProperties;
 
@@ -448,11 +549,9 @@ export default function IntroScene({
           aria-label="Introduction canvas"
           tabIndex={isPresent ? 0 : -1}
         >
-          <motion.div
-            className={styles.introArtworkField}
-            style={{ height: artworkHeight, '--intro-pan-x': xPx, '--intro-pan-y': yPx } as MotionStyle}
-          >
-            <div className={styles.introCanvas} data-intro-canvas>
+          <div className={styles.introArtworkField} style={{ height: artworkHeight }}>
+            <motion.div className={styles.introCanvas} style={{ x: panX, y: panY }} data-intro-canvas>
+              <motion.div className={styles.introBackdrop} style={{ x: backdropX, y: backdropY }} aria-hidden="true" />
               {settings.showPentagonGuide && (
                 <svg
                   className={styles.introGuide}
@@ -492,31 +591,35 @@ export default function IntroScene({
                 </>
               )}
 
-              {showChapters && titles.map(({ edge, center, width, height }, index) => (
-                <motion.div
-                  key={edge.chapter.id}
-                  className={styles.introChapterMotion}
-                  style={{ left: center.x, top: center.y, width, height }}
-                  data-intro-chapter={edge.chapter.id}
-                  initial="hidden"
-                  animate={animation}
-                  variants={introVariants}
-                  custom={TITLE_START + index * TITLE_STAGGER}
-                >
-                  <IntroChapterTitle
-                    chapter={edge.chapter}
-                    center={center}
-                    width={width}
-                    height={height}
-                    lettersActive={lettersActive}
-                    pointer={pointerOnArtwork}
-                    interactive={copyVisible && isPresent}
-                    followingPointer={followingPointer}
-                    onPointAt={pointAt}
-                    onPointAway={pointAway}
-                  />
-                </motion.div>
-              ))}
+              {showChapters && titles.map(({ edge, center, width, height }, index) => {
+                const paintSize = getIntroChapterPaintSize(width, height);
+                return (
+                  <motion.div
+                    key={edge.chapter.id}
+                    className={styles.introChapterMotion}
+                    style={{ left: center.x, top: center.y, width: paintSize, height: paintSize }}
+                    data-intro-chapter={edge.chapter.id}
+                    initial="hidden"
+                    animate={animation}
+                    variants={introVariants}
+                    custom={TITLE_START + index * TITLE_STAGGER}
+                  >
+                    <IntroChapterTitle
+                      chapter={edge.chapter}
+                      center={center}
+                      width={width}
+                      height={height}
+                      paintSize={paintSize}
+                      lettersActive={lettersActive}
+                      pointer={pointerOnArtwork}
+                      interactive={copyVisible && isPresent}
+                      followingPointer={followingPointer}
+                      onPointAt={pointAt}
+                      onPointAway={pointAway}
+                    />
+                  </motion.div>
+                );
+              })}
 
               {showChapters && titles.map(({ edge }) => (
                 <IntroChapterDescription
@@ -534,8 +637,8 @@ export default function IntroScene({
                 interactive={copyVisible && isPresent}
                 onReveal={() => setCopyVisible(true)}
               />
-            </div>
-          </motion.div>
+            </motion.div>
+          </div>
         </div>
       </section>
     </MotionConfig>
@@ -582,6 +685,7 @@ function IntroChapterTitle({
   center,
   width,
   height,
+  paintSize,
   lettersActive,
   pointer,
   interactive,
@@ -593,6 +697,7 @@ function IntroChapterTitle({
   center: Point;
   width: number;
   height: number;
+  paintSize: number;
   lettersActive: boolean;
   pointer: MotionValue<Point | null>;
   interactive: boolean;
@@ -627,29 +732,35 @@ function IntroChapterTitle({
     const desired = Math.atan2(dx, -dy) * 180 / Math.PI;
     const current = rotation.get();
     const nearestTurn = desired + 360 * Math.round((current - desired) / 360);
+    if (Math.abs(nearestTurn - targetAngle.get()) < 0.22) return;
     targetAngle.set(nearestTurn);
   });
 
   return (
-    <button
-      type="button"
-      className={styles.introChapterTitle}
-      disabled={!interactive}
-      onPointerMove={(event) => {
-        if (event.pointerType === 'mouse') onPointAt(chapter.id, { x: event.clientX, y: event.clientY });
-      }}
-      onPointerLeave={() => onPointAway(chapter.id)}
-      onFocus={(event) => {
-        if (event.currentTarget.matches(':focus-visible')) onPointAt(chapter.id, null);
-      }}
-      onBlur={() => onPointAway(chapter.id)}
-      aria-label={chapter.label}
-    >
-      <motion.span className={styles.introChapterArtwork} data-intro-artwork style={{ rotate: rotation }}>
-        <ChapterImage src={chapter.src} label={chapter.label} />
-      </motion.span>
-      <IntroTitleLetters chapter={chapter.id} width={width} height={height} />
-    </button>
+    <>
+      <div className={styles.introChapterVisual} aria-hidden="true">
+        <motion.span className={styles.introChapterArtwork} data-intro-artwork style={{ width, height, rotate: rotation }}>
+          <ChapterImage src={chapter.src} label={chapter.label} />
+        </motion.span>
+        <IntroTitleLetters chapter={chapter.id} width={width} height={height} paintSize={paintSize} />
+      </div>
+      <button
+        type="button"
+        className={styles.introChapterHotspot}
+        data-intro-hotspot={chapter.id}
+        style={{ width: width * INTRO_CHAPTER_HOTSPOT_SCALE, height: height * INTRO_CHAPTER_HOTSPOT_SCALE }}
+        disabled={!interactive || lettersActive}
+        onPointerMove={(event) => {
+          if (event.pointerType === 'mouse') onPointAt(chapter.id, { x: event.clientX, y: event.clientY });
+        }}
+        onPointerLeave={() => onPointAway(chapter.id)}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(':focus-visible')) onPointAt(chapter.id, null);
+        }}
+        onBlur={() => onPointAway(chapter.id)}
+        aria-label={chapter.label}
+      />
+    </>
   );
 }
 

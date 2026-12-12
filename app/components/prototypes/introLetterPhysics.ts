@@ -24,6 +24,8 @@ export type IntroLetterBody = {
 const FULL_TURN = 2 * Math.PI;
 const LETTER_GAP = 5;
 const COLLISION_BOUNCE = 0.14;
+export const CHAPTER_OVERLAP_ROOM = 104;
+const CHAPTER_EDGE_STIFFNESS = 18;
 const CONSTRAINT_PASSES = 20;
 
 export function shortestLetterTurn(from: number, to: number) {
@@ -77,14 +79,14 @@ function constrainToChapter(body: IntroLetterBody) {
   const localVelocity = rotateLetterPoint(body.vx, body.vy, -frame.angle);
   const rotation = body.angle - frame.angle;
   const axes = { cosine: Math.cos(rotation), sine: Math.sin(rotation) };
-  const x = clampTo(position.x, Math.max(0, frame.halfWidth - extent(body, axes, 1, 0)));
-  const y = clampTo(position.y, Math.max(0, frame.halfHeight - extent(body, axes, 0, 1)));
+  const x = clampTo(position.x, Math.max(0, frame.halfWidth + CHAPTER_OVERLAP_ROOM - extent(body, axes, 1, 0)));
+  const y = clampTo(position.y, Math.max(0, frame.halfHeight + CHAPTER_OVERLAP_ROOM - extent(body, axes, 0, 1)));
   if (x === position.x && y === position.y) return false;
 
   const constrained = rotateLetterPoint(x, y, frame.angle);
   const velocity = rotateLetterPoint(
-    x !== position.x && (position.x - x) * localVelocity.x > 0 ? -COLLISION_BOUNCE * localVelocity.x : localVelocity.x,
-    y !== position.y && (position.y - y) * localVelocity.y > 0 ? -COLLISION_BOUNCE * localVelocity.y : localVelocity.y,
+    x !== position.x && (position.x - x) * localVelocity.x > 0 ? 0 : localVelocity.x,
+    y !== position.y && (position.y - y) * localVelocity.y > 0 ? 0 : localVelocity.y,
     frame.angle,
   );
   body.x = frame.center.x + constrained.x;
@@ -185,13 +187,19 @@ export function stepIntroLetters(
   for (const body of bodies) {
     const { frame } = body;
     const aim = rotateLetterPoint(pointer.x - frame.center.x, pointer.y - frame.center.y, -frame.angle);
+    const local = rotateLetterPoint(body.x - frame.center.x, body.y - frame.center.y, -frame.angle);
     const target = rotateLetterPoint(
       clampTo(aim.x, frame.halfWidth) * 0.75 + body.homeX * 0.35,
       clampTo(aim.y, frame.halfHeight) * 0.75 + body.homeY * 0.35,
       frame.angle,
     );
-    body.vx = (body.vx + 14 * attraction * (frame.center.x + target.x - body.x) * seconds) * drag;
-    body.vy = (body.vy + 14 * attraction * (frame.center.y + target.y - body.y) * seconds) * drag;
+    const edgeForce = rotateLetterPoint(
+      (clampTo(local.x, frame.halfWidth) - local.x) * CHAPTER_EDGE_STIFFNESS,
+      (clampTo(local.y, frame.halfHeight) - local.y) * CHAPTER_EDGE_STIFFNESS,
+      frame.angle,
+    );
+    body.vx = (body.vx + (14 * attraction * (frame.center.x + target.x - body.x) + edgeForce.x) * seconds) * drag;
+    body.vy = (body.vy + (14 * attraction * (frame.center.y + target.y - body.y) + edgeForce.y) * seconds) * drag;
     body.x += body.vx * seconds;
     body.y += body.vy * seconds;
 

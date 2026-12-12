@@ -10,6 +10,7 @@ import {
   RORRIM_UNITS_PER_EM,
 } from './introLetterArtwork';
 import {
+  CHAPTER_OVERLAP_ROOM,
   createIntroLetterBody,
   lettersOverlap,
   shortestLetterTurn,
@@ -22,7 +23,7 @@ import type { ChapterId } from './infiniteNodeMapModel';
 import styles from './InfiniteNodeMapPrototype.module.css';
 
 const CHAPTER_FRAME_MARGIN = 24;
-const REASSEMBLE_SECONDS = 0.8;
+const REASSEMBLE_SECONDS = 0.66;
 
 type LetterPhase = 'assembled' | 'scattered' | 'returning';
 
@@ -43,6 +44,7 @@ type LetterView = IntroLetterBody & {
 };
 
 type LetterRun = {
+  chapters: LetterView[][];
   letters: LetterView[];
   pointer: LetterPoint;
   inputAt: number;
@@ -69,13 +71,22 @@ function getChapterLetters(chapter: ChapterId, width: number) {
   });
 }
 
-export function IntroTitleLetters({ chapter, width, height }: {
+export function getIntroChapterPaintSize(width: number, height: number) {
+  const bleed = CHAPTER_FRAME_MARGIN + CHAPTER_OVERLAP_ROOM;
+  return 2 * Math.ceil(Math.hypot(width / 2 + bleed, height / 2 + bleed));
+}
+
+export function IntroTitleLetters({ chapter, width, height, paintSize }: {
   chapter: ChapterId;
   width: number;
   height: number;
+  paintSize: number;
 }) {
+  const left = (width - paintSize) / 2;
+  const top = (height - paintSize) / 2;
+
   return (
-    <svg className={styles.introLetterLayer} viewBox={`0 0 ${width} ${height}`} data-intro-letter-layer aria-hidden="true">
+    <svg className={styles.introLetterLayer} viewBox={`${left} ${top} ${paintSize} ${paintSize}`} data-intro-letter-layer aria-hidden="true">
       {getChapterLetters(chapter, width).map(({ glyph, path, inkScale }, index) => (
         <g key={index} data-intro-letter={glyph}>
           <path d={path} transform={`scale(${inkScale})`} />
@@ -92,8 +103,8 @@ function placeLetter(letter: LetterView) {
   );
 }
 
-function collectLetters(scene: HTMLElement, layouts: IntroLetterLayout[]) {
-  return layouts.flatMap(({ chapter, center, width, height }) => {
+function collectChapterLetters(scene: HTMLElement, layouts: IntroLetterLayout[]) {
+  return layouts.map(({ chapter, center, width, height }) => {
     const title = scene.querySelector(`[data-intro-chapter="${chapter}"]`);
     const artwork = title?.querySelector('[data-intro-artwork]');
     const nodes = title?.querySelectorAll<SVGGElement>('[data-intro-letter]');
@@ -125,7 +136,7 @@ function collectLetters(scene: HTMLElement, layouts: IntroLetterLayout[]) {
       placeLetter(letter);
       return [letter];
     });
-  });
+  }).filter((chapter) => chapter.length > 0);
 }
 
 export function useIntroTitleLetters({
@@ -164,16 +175,19 @@ export function useIntroTitleLetters({
       const settling = Math.min(1, Math.max(0, (idleFor - 220) / 1050));
       const attraction = 1 - settling * settling * (3 - 2 * settling);
       const steps = Math.max(1, Math.ceil(seconds * 120));
-      for (let step = 0; step < steps; step += 1) {
-        stepIntroLetters(run.letters, run.pointer, seconds / steps, attraction);
-      }
-
-      const obstructed = lettersOverlap(run.letters);
-      let moved = obstructed;
-      if (!obstructed) {
-        for (const letter of run.letters) {
-          if (Math.hypot(letter.x - letter.lastX, letter.y - letter.lastY) > 0.07 ||
-              Math.abs(letter.angle - letter.lastAngle) > 0.0015) moved = true;
+      let moved = false;
+      for (const chapter of run.chapters) {
+        for (let step = 0; step < steps; step += 1) {
+          stepIntroLetters(chapter, run.pointer, seconds / steps, attraction);
+        }
+        if (lettersOverlap(chapter)) {
+          moved = true;
+          continue;
+        }
+        for (const letter of chapter) {
+          if (Math.hypot(letter.x - letter.lastX, letter.y - letter.lastY) <= 0.07 &&
+              Math.abs(letter.angle - letter.lastAngle) <= 0.0015) continue;
+          moved = true;
           letter.lastX = letter.x;
           letter.lastY = letter.y;
           letter.lastAngle = letter.angle;
@@ -215,26 +229,27 @@ export function useIntroTitleLetters({
       stopSimulation();
       phaseRef.current = 'returning';
       setPhase('returning');
-      const from = existing.letters.map(({ lastX, lastY, lastAngle }) => ({
+      const poses = existing.letters.map(({ frame, homeX, homeY, lastX, lastY, lastAngle }) => ({
         x: lastX,
         y: lastY,
         angle: lastAngle,
+        dx: frame.center.x + homeX - lastX,
+        dy: frame.center.y + homeY - lastY,
+        turn: shortestLetterTurn(lastAngle, 0),
       }));
-      const frames = new Map(existing.letters.map(({ frame }) => [frame, frame.angle]));
+      const frames = existing.chapters.map(([{ frame }]) => ({ frame, angle: frame.angle, turn: shortestLetterTurn(frame.angle, 0) }));
       returningAnimation.current = animate(0, 1, {
         duration: REASSEMBLE_SECONDS,
-        ease: 'easeInOut',
+        ease: [0.24, 0.72, 0.28, 1],
         onUpdate: (progress) => {
-          for (const [frame, angle] of frames) {
-            frame.angle = angle + shortestLetterTurn(angle, 0) * progress;
+          for (const { frame, angle, turn } of frames) {
+            frame.angle = angle + turn * progress;
           }
           existing.letters.forEach((letter, index) => {
-            const start = from[index];
-            const x = letter.frame.center.x + letter.homeX;
-            const y = letter.frame.center.y + letter.homeY;
-            letter.x = start.x + (x - start.x) * progress;
-            letter.y = start.y + (y - start.y) * progress;
-            letter.angle = start.angle + shortestLetterTurn(start.angle, 0) * progress;
+            const start = poses[index];
+            letter.x = start.x + start.dx * progress;
+            letter.y = start.y + start.dy * progress;
+            letter.angle = start.angle + start.turn * progress;
             letter.vx = 0;
             letter.vy = 0;
             letter.lastX = letter.x;
@@ -257,10 +272,12 @@ export function useIntroTitleLetters({
     if (!scene || !isPresent) return false;
     returningAnimation.current?.stop();
     returningAnimation.current = null;
-    const letters = existing?.letters ?? collectLetters(scene, layouts);
+    const chapters = existing?.chapters ?? collectChapterLetters(scene, layouts);
+    const letters = existing?.letters ?? chapters.flat();
     if (!letters.length) return false;
 
     runRef.current = {
+      chapters,
       letters,
       pointer: target,
       inputAt: performance.now(),
