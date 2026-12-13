@@ -624,19 +624,26 @@
 
 .introArtworkField {
   position: relative;
+  height: calc(100% + var(--intro-scroll-range));
   overflow: clip;
   background: #fff;
 }
 
 .introCanvas {
   position: absolute;
-  inset: 0;
+  left: calc(50% - var(--intro-stage-width) / 2);
+  width: var(--intro-stage-width);
+  height: var(--intro-stage-height);
   isolation: isolate;
+}
+
+.introUnit {
+  position: absolute;
+  width: 100%;
 }
 
 .introBackdrop {
   position: absolute;
-  inset: 0;
   background: #fff;
   pointer-events: none;
 }
@@ -747,9 +754,9 @@
 }
 
 .introChrome {
-  position: absolute;
-  inset: 0 0 auto;
-  height: var(--intro-stage-height);
+  position: sticky;
+  top: 0;
+  height: var(--intro-viewport-height);
   z-index: 7;
   color: #fff;
   mix-blend-mode: difference;
@@ -1022,7 +1029,7 @@
   top: calc(100% + 10px + var(--intro-title-detail-offset-y));
   display: grid;
   gap: 2px;
-  width: min(760px, calc(100vw - 64px));
+  width: min(760px, calc(var(--intro-stage-width) - 64px));
   font-size: var(--intro-title-detail-text-size);
   line-height: 1.35;
   opacity: 0;

@@ -1,7 +1,8 @@
 'use client';
 
 import { animate, useMotionValueEvent, type MotionValue } from 'framer-motion';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { INTRO_CHAPTER_FRAME_MARGIN, INTRO_STAGE_CENTER, INTRO_TITLES, INTRO_UNIT_HEIGHT } from './introArtworkLayout';
 import {
   INTRO_LETTER_ARTWORK,
   INTRO_LETTER_EM,
@@ -10,7 +11,6 @@ import {
   RORRIM_UNITS_PER_EM,
 } from './introLetterArtwork';
 import {
-  CHAPTER_OVERLAP_ROOM,
   createIntroLetterBody,
   lettersOverlap,
   shortestLetterTurn,
@@ -22,20 +22,13 @@ import {
 import type { ChapterId } from './infiniteNodeMapModel';
 import styles from './InfiniteNodeMapPrototype.module.css';
 
-const CHAPTER_FRAME_MARGIN = 24;
 const REASSEMBLE_SECONDS = 0.66;
 
 type LetterPhase = 'assembled' | 'scattered' | 'returning';
 
-type IntroLetterLayout = {
-  chapter: ChapterId;
-  center: LetterPoint;
-  width: number;
-  height: number;
-};
-
 type LetterView = IntroLetterBody & {
   node: SVGGElement;
+  reach: number;
   lastX: number;
   lastY: number;
   lastAngle: number;
@@ -45,7 +38,6 @@ type LetterView = IntroLetterBody & {
 
 type LetterRun = {
   chapters: LetterView[][];
-  letters: LetterView[];
   pointer: LetterPoint;
   inputAt: number;
   previousTime: number;
@@ -71,12 +63,7 @@ function getChapterLetters(chapter: ChapterId, width: number) {
   });
 }
 
-export function getIntroChapterPaintSize(width: number, height: number) {
-  const bleed = CHAPTER_FRAME_MARGIN + CHAPTER_OVERLAP_ROOM;
-  return 2 * Math.ceil(Math.hypot(width / 2 + bleed, height / 2 + bleed));
-}
-
-export function IntroTitleLetters({ chapter, width, height, paintSize }: {
+export const IntroTitleLetters = memo(function IntroTitleLetters({ chapter, width, height, paintSize }: {
   chapter: ChapterId;
   width: number;
   height: number;
@@ -87,14 +74,14 @@ export function IntroTitleLetters({ chapter, width, height, paintSize }: {
 
   return (
     <svg className={styles.introLetterLayer} viewBox={`${left} ${top} ${paintSize} ${paintSize}`} data-intro-letter-layer aria-hidden="true">
-      {getChapterLetters(chapter, width).map(({ glyph, path, inkScale }, index) => (
-        <g key={index} data-intro-letter={glyph}>
+      {getChapterLetters(chapter, width).map(({ glyph, path, inkScale, homeX, homeY }, index) => (
+        <g key={index} data-intro-letter={glyph} transform={`translate(${homeX + width / 2} ${homeY + height / 2})`}>
           <path d={path} transform={`scale(${inkScale})`} />
         </g>
       ))}
     </svg>
   );
-}
+});
 
 function placeLetter(letter: LetterView) {
   letter.node.setAttribute(
@@ -103,9 +90,12 @@ function placeLetter(letter: LetterView) {
   );
 }
 
-function collectChapterLetters(scene: HTMLElement, layouts: IntroLetterLayout[]) {
-  return layouts.map(({ chapter, center, width, height }) => {
-    const title = scene.querySelector(`[data-intro-chapter="${chapter}"]`);
+function collectChapterLetters(unit: HTMLElement) {
+  const offset = Number(unit.dataset.introUnit) * INTRO_UNIT_HEIGHT;
+  return INTRO_TITLES.map(({ edge, center: local, width, height, paintSize }) => {
+    const chapter = edge.chapter.id;
+    const center = { x: local.x, y: local.y + offset };
+    const title = unit.querySelector(`[data-intro-chapter="${chapter}"]`);
     const artwork = title?.querySelector('[data-intro-artwork]');
     const nodes = title?.querySelectorAll<SVGGElement>('[data-intro-letter]');
     if (!artwork || !nodes) return [];
@@ -115,8 +105,8 @@ function collectChapterLetters(scene: HTMLElement, layouts: IntroLetterLayout[])
     const frame: LetterFrame = {
       center,
       angle: Math.atan2(transform.b, transform.a),
-      halfWidth: width / 2 + CHAPTER_FRAME_MARGIN,
-      halfHeight: height / 2 + CHAPTER_FRAME_MARGIN,
+      halfWidth: width / 2 + INTRO_CHAPTER_FRAME_MARGIN,
+      halfHeight: height / 2 + INTRO_CHAPTER_FRAME_MARGIN,
     };
 
     return getChapterLetters(chapter, width).flatMap((glyph, index) => {
@@ -127,6 +117,7 @@ function collectChapterLetters(scene: HTMLElement, layouts: IntroLetterLayout[])
       const letter = {
         ...body,
         node,
+        reach: paintSize / 2,
         lastX: body.x,
         lastY: body.y,
         lastAngle: body.angle,
@@ -141,11 +132,15 @@ function collectChapterLetters(scene: HTMLElement, layouts: IntroLetterLayout[])
 
 export function useIntroTitleLetters({
   sceneRef,
-  layouts,
+  units,
+  viewportHeight,
+  getScrollY,
   pointer,
 }: {
   sceneRef: RefObject<HTMLElement | null>;
-  layouts: IntroLetterLayout[];
+  units: number[];
+  viewportHeight: number;
+  getScrollY: () => number;
   pointer: MotionValue<LetterPoint | null>;
 }) {
   const [phase, setPhase] = useState<LetterPhase>('assembled');
@@ -153,6 +148,11 @@ export function useIntroTitleLetters({
   const frameId = useRef<number | null>(null);
   const returningAnimation = useRef<{ stop: () => void } | null>(null);
   const runRef = useRef<LetterRun | null>(null);
+  const halfViewport = useRef(viewportHeight / 2);
+
+  useLayoutEffect(() => {
+    halfViewport.current = viewportHeight / 2;
+  }, [viewportHeight]);
 
   const stopSimulation = useCallback(() => {
     if (frameId.current !== null) window.cancelAnimationFrame(frameId.current);
@@ -173,8 +173,11 @@ export function useIntroTitleLetters({
       const settling = Math.min(1, Math.max(0, (idleFor - 220) / 1050));
       const attraction = 1 - settling * settling * (3 - 2 * settling);
       const steps = Math.max(1, Math.ceil(seconds * 120));
+      const viewCenter = getScrollY() + INTRO_STAGE_CENTER.y;
       let moved = false;
       for (const chapter of run.chapters) {
+        const { frame, reach } = chapter[0];
+        if (Math.abs(frame.center.y - viewCenter) > halfViewport.current + reach) continue;
         for (let step = 0; step < steps; step += 1) {
           stepIntroLetters(chapter, run.pointer, seconds / steps, attraction);
         }
@@ -199,7 +202,28 @@ export function useIntroTitleLetters({
       }
     };
     frameId.current = window.requestAnimationFrame(tick);
-  }, []);
+  }, [getScrollY]);
+
+  // Maintain one simulation for every visible copy. Keep existing bodies and
+  // velocities as a new pentagon enters the window, then release detached SVGs.
+  const collect = useCallback((existing: LetterView[][] = []) => {
+    const scene = sceneRef.current;
+    if (!scene) return [];
+    const retained = existing.filter(([letter]) => letter.node.isConnected);
+    const active = new Set(retained.map(([letter]) => letter.node.closest('[data-intro-unit]')));
+    for (const index of units) {
+      const unit = scene.querySelector<HTMLElement>(`[data-intro-unit="${index}"]`);
+      if (unit && !active.has(unit)) retained.push(...collectChapterLetters(unit));
+    }
+    return retained;
+  }, [sceneRef, units]);
+
+  useLayoutEffect(() => {
+    const run = runRef.current;
+    if (!run || phaseRef.current !== 'scattered') return;
+    run.chapters = collect(run.chapters);
+    wakeSimulation();
+  }, [collect, wakeSimulation]);
 
   useMotionValueEvent(pointer, 'change', (next) => {
     const run = runRef.current;
@@ -222,7 +246,8 @@ export function useIntroTitleLetters({
     stopSimulation();
     phaseRef.current = 'returning';
     setPhase('returning');
-    const poses = run.letters.map(({ frame, homeX, homeY, lastX, lastY, lastAngle }) => ({
+    const letters = run.chapters.flat();
+    const poses = letters.map(({ frame, homeX, homeY, lastX, lastY, lastAngle }) => ({
       x: lastX,
       y: lastY,
       angle: lastAngle,
@@ -238,7 +263,7 @@ export function useIntroTitleLetters({
         for (const { frame, angle, turn } of frames) {
           frame.angle = angle + turn * progress;
         }
-        run.letters.forEach((letter, index) => {
+        letters.forEach((letter, index) => {
           const start = poses[index];
           letter.x = start.x + start.dx * progress;
           letter.y = start.y + start.dy * progress;
@@ -266,18 +291,13 @@ export function useIntroTitleLetters({
       return false;
     }
 
-    const scene = sceneRef.current;
-    if (!scene) return false;
     returningAnimation.current?.stop();
     returningAnimation.current = null;
-    const existing = runRef.current;
-    const chapters = existing?.chapters ?? collectChapterLetters(scene, layouts);
-    const letters = existing?.letters ?? chapters.flat();
-    if (!letters.length) return false;
+    const chapters = collect(runRef.current?.chapters);
+    if (!chapters.length) return false;
 
     runRef.current = {
       chapters,
-      letters,
       pointer: target,
       inputAt: performance.now(),
       previousTime: 0,
