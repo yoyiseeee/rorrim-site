@@ -17,6 +17,9 @@ const ROOT_FACE = 0;
 const OPPOSITE_FACE = 3;
 const FIRST_BRIDGE_FACE = 10;
 const SECOND_BRIDGE_FACE = 11;
+const CHAPTERS_PER_FACE = DODECAHEDRON_EDGE_CHAPTERS.length;
+const ORIENTED_FACES = DODECAHEDRON_FACES.length * CHAPTERS_PER_FACE;
+const wrapChapter = (index: number) => ((index % CHAPTERS_PER_FACE) + CHAPTERS_PER_FACE) % CHAPTERS_PER_FACE;
 
 const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const normalize = (v: Vector): Vector => {
@@ -78,6 +81,8 @@ export const DODECAHEDRON_MAP_TILE = {
 };
 
 export type DodecahedronMapCell = {
+  address: string;
+  chapter: ChapterId;
   faceIndex: number;
   column: number;
   row: number;
@@ -85,14 +90,30 @@ export type DodecahedronMapCell = {
   y: number;
 };
 
+export const FIRST_PERSON_PATH = '/prototypes/first-person/';
+// Reserve coordinate precision below one map unit even for distant shared addresses.
+const MAX_ADDRESS_TILE = Math.floor(Number.MAX_SAFE_INTEGER / (16 * Math.max(DODECAHEDRON_MAP_TILE.width, DODECAHEDRON_MAP_TILE.height)));
+
 export function getDodecahedronMapCell(faceIndex: number, column = 0, row = 0): DodecahedronMapCell {
   const { centerPoint } = DODECAHEDRON_NET.faces[faceIndex];
   return {
+    address: `${column},${row},${faceIndex + 1}`,
+    chapter: DODECAHEDRON_EDGE_CHAPTERS[wrapChapter(faceIndex + column + 2 * row)],
     faceIndex, column, row,
     x: column * DODECAHEDRON_MAP_TILE.width + centerPoint.x,
     y: row * DODECAHEDRON_MAP_TILE.height + centerPoint.y,
   };
 }
+
+export function parseRabbitHoleAddress(address: string | null) {
+  if (!address || !/^-?\d+,-?\d+,\d+$/.test(address)) return null;
+  const [column, row, faceNumber] = address.split(',').map(Number);
+  if (![column, row, faceNumber].every(Number.isSafeInteger) || faceNumber < 1 || faceNumber > DODECAHEDRON_NET.faces.length ||
+      Math.abs(column) > MAX_ADDRESS_TILE || Math.abs(row) > MAX_ADDRESS_TILE) return null;
+  return getDodecahedronMapCell(faceNumber - 1, column, row);
+}
+
+const distanceSquared = (cell: PentagonPoint, point: PentagonPoint) => (cell.x - point.x) ** 2 + (cell.y - point.y) ** 2;
 
 export function findNearestDodecahedronCell(point: PentagonPoint) {
   let nearest = getDodecahedronMapCell(ROOT_FACE);
@@ -101,7 +122,7 @@ export function findNearestDodecahedronCell(point: PentagonPoint) {
     const column = Math.round((point.x - centerPoint.x) / DODECAHEDRON_MAP_TILE.width);
     const row = Math.round((point.y - centerPoint.y) / DODECAHEDRON_MAP_TILE.height);
     const candidate = getDodecahedronMapCell(faceIndex, column, row);
-    const distance = (candidate.x - point.x) ** 2 + (candidate.y - point.y) ** 2;
+    const distance = distanceSquared(candidate, point);
     if (distance < bestDistance) {
       bestDistance = distance;
       nearest = candidate;
@@ -110,8 +131,28 @@ export function findNearestDodecahedronCell(point: PentagonPoint) {
   return nearest;
 }
 
-const CHAPTERS_PER_FACE = DODECAHEDRON_EDGE_CHAPTERS.length;
-const ORIENTED_FACES = DODECAHEDRON_FACES.length * CHAPTERS_PER_FACE;
+export function findDodecahedronRollDestination(point: PentagonPoint, faceIndex: number, chapter: ChapterId) {
+  const center = DODECAHEDRON_NET.faces[faceIndex].centerPoint;
+  const targetColumn = (point.x - center.x) / DODECAHEDRON_MAP_TILE.width;
+  const targetRow = (point.y - center.y) / DODECAHEDRON_MAP_TILE.height;
+  const chapterIndex = DODECAHEDRON_EDGE_CHAPTERS.indexOf(chapter);
+  let nearest = getDodecahedronMapCell(faceIndex, wrapChapter(chapterIndex - faceIndex));
+  let bestDistance = Infinity;
+
+  // For each possible row phase there is one column phase with the requested chapter.
+  for (let phase = 0; phase < CHAPTERS_PER_FACE; phase++) {
+    const row = phase + CHAPTERS_PER_FACE * Math.round((targetRow - phase) / CHAPTERS_PER_FACE);
+    const columnPhase = wrapChapter(chapterIndex - faceIndex - 2 * phase);
+    const column = columnPhase + CHAPTERS_PER_FACE * Math.round((targetColumn - columnPhase) / CHAPTERS_PER_FACE);
+    const candidate = getDodecahedronMapCell(faceIndex, column, row);
+    const distance = distanceSquared(candidate, point);
+    if (distance < bestDistance) {
+      nearest = candidate;
+      bestDistance = distance;
+    }
+  }
+  return nearest;
+}
 
 export function decodeDodecahedronRoll(outcome: number) {
   return {

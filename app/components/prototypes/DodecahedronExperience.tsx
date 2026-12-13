@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import DodecahedronMap from './DodecahedronMap';
+import FirstPersonScene from './FirstPersonScene';
 import IntroScene from './IntroScene';
+import { getDodecahedronMapCell, parseRabbitHoleAddress } from './dodecahedronMapModel';
 import { readStoredSettings, SETTINGS_STORAGE_KEY } from './infiniteNodeMapSettings';
 import { createMapStyle } from './mapSettingsStyle';
 import { generateTypographyCSS, readStoredTypographyPreset, TYPOGRAPHY_RUNTIME_STYLE_ID, TYPOGRAPHY_STORAGE_KEY } from './typographyEngineState';
@@ -11,22 +12,24 @@ import styles from './InfiniteNodeMapPrototype.module.css';
 
 const getViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
-export default function DodecahedronExperience({ mapOnly = false }: { mapOnly?: boolean }) {
+export default function DodecahedronExperience({ skipIntro = false }: { skipIntro?: boolean }) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => setMounted(true));
     return () => window.cancelAnimationFrame(frame);
   }, []);
-  return mounted ? <MountedExperience mapOnly={mapOnly} /> : <main className={styles.viewport} />;
+  return mounted ? <MountedExperience skipIntro={skipIntro} /> : <main className={styles.viewport} />;
 }
 
-function MountedExperience({ mapOnly }: { mapOnly: boolean }) {
+function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
   const [viewport, setViewport] = useState(getViewport);
   const [settings] = useState(() => readStoredSettings(window.localStorage.getItem(SETTINGS_STORAGE_KEY)));
   const [starting, setStarting] = useState(false);
   const [introCamera, setIntroCamera] = useState<IntroCamera | null>(null);
+  const [initialCell] = useState(() => (skipIntro && parseRabbitHoleAddress(new URLSearchParams(window.location.search).get('hole'))) ||
+    getDodecahedronMapCell(0));
   const standaloneCamera = useIntroPan();
-  const camera = mapOnly ? standaloneCamera : introCamera;
+  const camera = skipIntro ? standaloneCamera : introCamera;
 
   useEffect(() => {
     const updateViewport = () => setViewport(getViewport());
@@ -35,17 +38,17 @@ function MountedExperience({ mapOnly }: { mapOnly: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (mapOnly) return;
+    if (skipIntro) return;
     const preset = readStoredTypographyPreset(window.localStorage.getItem(TYPOGRAPHY_STORAGE_KEY)).preset;
     const style = document.createElement('style');
     style.id = TYPOGRAPHY_RUNTIME_STYLE_ID;
     style.textContent = generateTypographyCSS(preset);
     document.head.append(style);
     return () => style.remove();
-  }, [mapOnly]);
+  }, [skipIntro]);
 
   useEffect(() => {
-    if (mapOnly || starting) return;
+    if (skipIntro || starting) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || event.repeat || event.defaultPrevented) return;
       if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -54,11 +57,11 @@ function MountedExperience({ mapOnly }: { mapOnly: boolean }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mapOnly, starting]);
+  }, [skipIntro, starting]);
 
   return (
     <main className={`${styles.viewport} ${styles.d12World}`} style={createMapStyle(settings)}>
-      {!mapOnly && (
+      {!skipIntro && (
         <IntroScene
           viewport={viewport}
           settings={settings}
@@ -69,7 +72,7 @@ function MountedExperience({ mapOnly }: { mapOnly: boolean }) {
           onEnterPlay={setIntroCamera}
         />
       )}
-      {camera && <DodecahedronMap camera={camera} viewport={viewport} showMarker={mapOnly} modelScale={settings.d12Scale} />}
+      {camera && <FirstPersonScene camera={camera} viewport={viewport} initialCell={initialCell} showMarker={skipIntro} modelScale={settings.d12Scale} />}
     </main>
   );
 }

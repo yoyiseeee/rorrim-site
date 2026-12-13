@@ -1,5 +1,5 @@
-import DodecahedronExperience from '../../components/prototypes/DodecahedronExperience';
+import DodecahedronOverview from '../../components/prototypes/DodecahedronOverview';
 
 export default function DodecahedronMapPage() {
-  return <DodecahedronExperience mapOnly />;
+  return <DodecahedronOverview />;
 }
