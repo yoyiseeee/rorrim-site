@@ -603,7 +603,8 @@
   pointer-events: auto;
 }
 
-.introScene[data-intro-leaving] .introScroller {
+.introScene[data-intro-leaving] .introScroller,
+.introScene[data-intro-scroll-locked] .introScroller {
   overflow: hidden;
 }
 
@@ -752,10 +753,30 @@
   position: absolute;
 }
 
+.introDescriptionFrame {
+  position: absolute;
+  width: var(--intro-stage-width);
+  height: var(--intro-stage-height);
+  pointer-events: none;
+}
+
 .introDescription {
+  --intro-description-y: clamp(
+    var(--intro-reading-inset),
+    var(--intro-description-top),
+    calc(var(--intro-stage-height) - var(--intro-reading-inset) - 160px)
+  );
   position: absolute;
   z-index: 6;
-  max-width: 410px;
+  top: var(--intro-description-y);
+  left: clamp(
+    var(--intro-reading-inset),
+    var(--intro-description-left),
+    calc(var(--intro-stage-width) - var(--intro-description-width) - var(--intro-reading-inset))
+  );
+  box-sizing: border-box;
+  width: var(--intro-description-width);
+  max-height: calc(var(--intro-stage-height) - var(--intro-description-y) - var(--intro-reading-inset));
   padding: 6px 10px;
   color: #fff;
   mix-blend-mode: difference;
@@ -764,19 +785,9 @@
   white-space: pre-wrap;
   text-wrap: pretty;
   overflow-wrap: anywhere;
+  overflow: auto;
+  overscroll-behavior: contain;
   pointer-events: none;
-}
-
-.introDescription[data-intro-description-side="above"] {
-  transform: translate(-50%, -100%);
-}
-
-.introDescription[data-intro-description-side="left"] {
-  transform: translate(-100%, -50%);
-}
-
-.introDescription[data-intro-description-side="right"] {
-  transform: translateY(-50%);
 }
 
 .introDescription[data-intro-description-ready] {

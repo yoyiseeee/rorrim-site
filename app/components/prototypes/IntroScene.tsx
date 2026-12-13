@@ -55,10 +55,9 @@ const INTRO_READING_APPROACH_RADIUS = 62;
 const INTRO_READING_PAN_SECONDS = 0.62;
 const INTRO_RETURN_PAN_SECONDS = 0.48;
 const INTRO_WHEEL_PAN_SECONDS = 0.18;
-const INTRO_READING_GAP = 28;
 const INTRO_READING_INSET = 20;
-// Leave the opening manifesto header in the center of the upper margin.
-const INTRO_ALPHABET_COPY_X_OFFSET = -330;
+const INTRO_READING_COLUMN_WIDTH = 410;
+const INTRO_RIGHT_COLUMN = INTRO_DESIGN_VIEWPORT.width - INTRO_READING_INSET - INTRO_READING_COLUMN_WIDTH;
 const POINTER_DEAD_ZONE = 16;
 const TITLE_TURN_SPRING = { stiffness: 180, damping: 24, mass: 0.78, restDelta: 0.14, restSpeed: 0.9 };
 const REFERENCE_TITLE_SCALE = NODE_LAYOUT.titleScale * 1.75 * 1.58;
@@ -81,8 +80,16 @@ type Viewport = { width: number; height: number };
 type StageBounds = { left: number; top: number; scale: number };
 type ChapterDwell = { chapter: ChapterId; point: Point | null; timer: number };
 type ReadingSide = 'above' | 'left' | 'right';
-type ReadingPlacement = { anchor: Point; side: ReadingSide };
-type IntroReading = { chapter: ChapterId; origin: Point | null; ready: boolean };
+type IntroReading = { chapter: ChapterId; center: Point; origin: Point | null; ready: boolean };
+
+// Column origins in the design viewport after the chapter reaches its center.
+const INTRO_READING_COLUMNS: Record<ChapterId, { side: ReadingSide; left: number; top: number }> = {
+  alphabet: { side: 'above', left: 120, top: 28 },
+  noclipping: { side: 'right', left: INTRO_RIGHT_COLUMN, top: 419 },
+  dimension: { side: 'right', left: INTRO_RIGHT_COLUMN, top: 329 },
+  paradox: { side: 'left', left: INTRO_READING_INSET, top: 457 },
+  noise: { side: 'left', left: INTRO_READING_INSET, top: 278 },
+};
 
 const introVariants: Variants = {
   hidden: { opacity: 0 },
@@ -100,52 +107,6 @@ function isAlongReadingApproach(point: Point, origin: Point, destination: Point)
   const progress = Math.min(1, Math.max(0, projection));
   return Math.hypot(point.x - origin.x - dx * progress, point.y - origin.y - dy * progress) <=
     INTRO_READING_APPROACH_RADIUS;
-}
-
-function getReadingAnchor(center: Point, size: Point, pose: DOMMatrixReadOnly, copy: Point, side: ReadingSide): Point {
-  const above = side === 'above';
-  const outward = side === 'left' ? -1 : 1;
-  const halfWidth = size.x / 2;
-  const halfHeight = size.y / 2;
-  const corners = [
-    { x: -halfWidth, y: -halfHeight }, { x: halfWidth, y: -halfHeight },
-    { x: halfWidth, y: halfHeight }, { x: -halfWidth, y: halfHeight },
-  ].map(({ x, y }) => {
-    const rotatedX = x * pose.a + y * pose.c;
-    const rotatedY = x * pose.b + y * pose.d;
-    return above ? { outward: -rotatedY, across: rotatedX } : { outward: rotatedX * outward, across: rotatedY };
-  });
-  const preferredAcross = above ? INTRO_ALPHABET_COPY_X_OFFSET : 0;
-  const maxOutward = (above ? STAGE_CENTER.y - copy.y : STAGE_CENTER.x - copy.x) - INTRO_READING_INSET;
-  let edge = Math.max(...corners.map((corner) => corner.outward)) + INTRO_READING_GAP;
-  let across = preferredAcross;
-
-  if (edge > maxOutward && maxOutward > 0) {
-    // For a diagonal title, only the corner that reaches the copy's column needs clearance.
-    const columnStart = maxOutward - INTRO_READING_GAP;
-    const occupied = corners.flatMap((corner, index) => {
-      const next = corners[(index + 1) % corners.length];
-      const points = corner.outward >= columnStart ? [corner.across] : [];
-      if ((corner.outward >= columnStart) !== (next.outward >= columnStart)) {
-        const progress = (columnStart - corner.outward) / (next.outward - corner.outward);
-        points.push(corner.across + (next.across - corner.across) * progress);
-      }
-      return points;
-    });
-    const halfCopy = (above ? copy.x : copy.y) / 2;
-    const maxAcross = (above ? STAGE_CENTER.x : STAGE_CENTER.y) - INTRO_READING_INSET - halfCopy;
-    const clearBefore = Math.min(preferredAcross, Math.min(...occupied) - INTRO_READING_GAP - halfCopy);
-    const clearAfter = Math.max(preferredAcross, Math.max(...occupied) + INTRO_READING_GAP + halfCopy);
-    const closest = [clearBefore, clearAfter]
-      .filter((point) => Math.abs(point) <= maxAcross)
-      .sort((a, b) => Math.abs(a - preferredAcross) - Math.abs(b - preferredAcross))[0];
-    if (closest !== undefined) {
-      edge = maxOutward;
-      across = closest;
-    }
-  }
-
-  return above ? { x: center.x + across, y: center.y - edge } : { x: center.x + outward * edge, y: center.y + across };
 }
 
 export default function IntroScene({
@@ -182,7 +143,6 @@ export default function IntroScene({
   const [imagesReady, setImagesReady] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
   const [reading, setReading] = useState<IntroReading | null>(null);
-  const [readingPlacements, setReadingPlacements] = useState<Partial<Record<ChapterId, ReadingPlacement>>>({});
   const [returning, setReturning] = useState(false);
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const scale = Math.min(
@@ -280,6 +240,17 @@ export default function IntroScene({
   }, [viewport, updatePointerOnArtwork]);
 
   useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (starting || !reading || reading.ready || !scroller) return;
+    const scrollTop = scroller.scrollTop;
+    scroller.scrollTo({ top: scrollTop, behavior: 'instant' });
+    panTo({ x: STAGE_CENTER.x - reading.center.x, y: STAGE_CENTER.y + scrollTop - reading.center.y },
+      INTRO_READING_PAN_SECONDS, () => {
+        setReading((current) => current === reading ? { ...current, ready: true } : current);
+      });
+  }, [panTo, reading, starting]);
+
+  useLayoutEffect(() => {
     if (!starting) return;
     clearDwell();
     clearReadingLeave();
@@ -314,6 +285,11 @@ export default function IntroScene({
       if (event.ctrlKey) return;
       clearDwell();
       if (!reading && !returningRef.current) return;
+      const copy = event.target instanceof Element
+        ? event.target.closest<HTMLElement>('[data-intro-description-ready]')
+        : null;
+      if (copy && !event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+          copy.scrollHeight > copy.clientHeight) return;
       event.preventDefault();
       if (!reading?.ready || returningRef.current) return;
 
@@ -439,24 +415,11 @@ export default function IntroScene({
       clearReadingLeave();
       reachedReading.current = false;
       wheelTargetRef.current = null;
-      const artwork = sceneRef.current?.querySelector(`[data-intro-chapter="${chapter}"] [data-intro-artwork]`);
-      const copy = sceneRef.current?.querySelector<HTMLElement>(`[data-intro-description="${chapter}"]`);
-      if (!artwork || !copy) return;
-      const transform = getComputedStyle(artwork).transform;
-      const pose = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
-      const side = title.direction === 'up' ? 'above' : title.edge.normal.x > 0 ? 'right' : 'left';
-      const anchor = getReadingAnchor(title.center, { x: title.width, y: title.height }, pose,
-        { x: copy.offsetWidth, y: copy.offsetHeight }, side);
       const bounds = stageBounds.current;
       const origin = point && bounds?.scale
         ? { x: (point.x - bounds.left) / bounds.scale, y: (point.y - bounds.top) / bounds.scale }
         : null;
-      const session = { chapter, origin, ready: false };
-      setReadingPlacements((previous) => ({ ...previous, [chapter]: { anchor, side } }));
-      setReading(session);
-      const scrollTop = scrollerRef.current?.scrollTop ?? 0;
-      panTo({ x: STAGE_CENTER.x - title.center.x, y: STAGE_CENTER.y + scrollTop - title.center.y },
-        INTRO_READING_PAN_SECONDS, () => setReading({ ...session, ready: true }));
+      setReading({ chapter, center: title.center, origin, ready: false });
     }, INTRO_CHAPTER_DWELL_MS);
     dwellRef.current = { chapter, point, timer };
   };
@@ -524,6 +487,7 @@ export default function IntroScene({
     transform: `translate(-50%, -50%) scale(${scale})`,
     '--intro-stage-width': `${INTRO_DESIGN_VIEWPORT.width}px`,
     '--intro-stage-height': `${INTRO_DESIGN_VIEWPORT.height}px`,
+    '--intro-reading-inset': `${INTRO_READING_INSET}px`,
     '--intro-dot-size': `calc(var(--dot-size) * ${playReferenceScale})`,
   } as CSSProperties;
 
@@ -537,6 +501,7 @@ export default function IntroScene({
         data-intro-scene
         data-intro-leaving={starting || undefined}
         data-intro-reading={readingChapter}
+        data-intro-scroll-locked={Boolean(reading || returning) || undefined}
         data-intro-letter-phase={phase}
         onClick={toggleLetters}
       >
@@ -621,11 +586,11 @@ export default function IntroScene({
                 );
               })}
 
-              {showChapters && titles.map(({ edge }) => (
+              {showChapters && titles.map(({ edge, center }) => (
                 <IntroChapterDescription
                   key={edge.chapter.id}
                   chapter={edge.chapter.id}
-                  placement={readingPlacements[edge.chapter.id]}
+                  center={center}
                   ready={Boolean(!lettersActive && reading?.ready && readingChapter === edge.chapter.id)}
                   settings={settings}
                 />
@@ -645,38 +610,44 @@ export default function IntroScene({
   );
 }
 
-function IntroChapterDescription({ chapter, placement, ready, settings }: {
+function IntroChapterDescription({ chapter, center, ready, settings }: {
   chapter: ChapterId;
-  placement?: ReadingPlacement;
+  center: Point;
   ready: boolean;
   settings: PrototypeSettings;
 }) {
-  const anchor = placement?.anchor ?? NO_PAN;
+  const column = INTRO_READING_COLUMNS[chapter];
+  const descriptionStyle = {
+    '--intro-description-width': `min(${settings[`${chapter}ManifestoWidthMM`]}mm, ${INTRO_READING_COLUMN_WIDTH}px)`,
+    '--intro-description-left': `${column.left + settings.chapterManifestoOffsetX + settings[`${chapter}ManifestoOffsetX`]}px`,
+    '--intro-description-top': `${column.top + settings.chapterManifestoOffsetY + settings[`${chapter}ManifestoOffsetY`]}px`,
+  } as CSSProperties;
 
   return (
-    <motion.div
-      className={styles.introDescription}
-      data-intro-description={chapter}
-      data-intro-description-side={placement?.side}
-      data-intro-description-ready={ready || undefined}
-      inert={!ready}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: ready ? 1 : 0 }}
-      transition={{ duration: 0.24, ease: 'easeOut' }}
-      style={{
-        width: `${settings[`${chapter}ManifestoWidthMM`]}mm`,
-        left: anchor.x + settings.chapterManifestoOffsetX + settings[`${chapter}ManifestoOffsetX`],
-        top: anchor.y + settings.chapterManifestoOffsetY + settings[`${chapter}ManifestoOffsetY`],
-      }}
-      onClick={(event) => event.stopPropagation()}
+    <div
+      className={styles.introDescriptionFrame}
+      style={{ left: center.x - STAGE_CENTER.x, top: center.y - STAGE_CENTER.y }}
     >
-      <span className={styles.manifestoChinese} data-typo-scope={`intro.manifesto.${chapter}.zh`}>
-        {settings[`${chapter}ManifestoZh`]}
-      </span>
-      <span className={styles.manifestoEnglish} data-typo-scope={`intro.manifesto.${chapter}.en`}>
-        {settings[`${chapter}ManifestoEn`]}
-      </span>
-    </motion.div>
+      <motion.div
+        className={styles.introDescription}
+        data-intro-description={chapter}
+        data-intro-description-side={column.side}
+        data-intro-description-ready={ready || undefined}
+        inert={!ready}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: ready ? 1 : 0 }}
+        transition={{ duration: 0.24, ease: 'easeOut' }}
+        style={descriptionStyle}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <span className={styles.manifestoChinese} data-typo-scope={`intro.manifesto.${chapter}.zh`}>
+          {settings[`${chapter}ManifestoZh`]}
+        </span>
+        <span className={styles.manifestoEnglish} data-typo-scope={`intro.manifesto.${chapter}.en`}>
+          {settings[`${chapter}ManifestoEn`]}
+        </span>
+      </motion.div>
+    </div>
   );
 }
 
