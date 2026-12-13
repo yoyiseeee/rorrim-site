@@ -1,5 +1,5 @@
-import InfiniteNodeMapPrototype from '../../components/prototypes/InfiniteNodeMapPrototype';
+import DodecahedronExperience from '../../components/prototypes/DodecahedronExperience';
 
 export default function InfiniteNodeMapPrototypePage() {
-  return <InfiniteNodeMapPrototype />;
+  return <DodecahedronExperience />;
 }

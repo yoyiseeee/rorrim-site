@@ -38,5 +38,7 @@ export function useIntroPan() {
     });
   }, [reducedMotion, stop, x, y]);
 
-  return { x, y, backdropX, backdropY, move };
+  return { x, y, backdropX, backdropY, move, stop };
 }
+
+export type IntroCamera = ReturnType<typeof useIntroPan>;

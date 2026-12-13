@@ -7,6 +7,7 @@ import {
   useMotionValueEvent,
   useReducedMotion,
   useSpring,
+  useTransform,
   type MotionValue,
   type Variants,
 } from 'framer-motion';
@@ -24,7 +25,7 @@ import {
 import { assetPath } from '../../utils/assetPath';
 import { ChapterImage, preloadChapterImage } from './ChapterImage';
 import { getIntroChapterPaintSize, IntroTitleLetters, useIntroTitleLetters } from './IntroTitleLetters';
-import { useIntroPan } from './useIntroPan';
+import { useIntroPan, type IntroCamera } from './useIntroPan';
 import { useIntroTilt } from './useIntroTilt';
 import {
   getIntroViewportScale,
@@ -117,6 +118,7 @@ export default function IntroScene({
   showDots,
   showChapters,
   starting,
+  playActive = false,
   onEnterPlay,
 }: {
   viewport: Viewport;
@@ -124,9 +126,10 @@ export default function IntroScene({
   showDots: boolean;
   showChapters: boolean;
   starting: boolean;
-  onEnterPlay: () => void;
+  playActive?: boolean;
+  onEnterPlay: (camera: IntroCamera) => void;
 }) {
-  const isPresent = !starting;
+  const isPresent = !starting && !playActive;
   const sceneRef = useRef<HTMLElement>(null);
   const tiltRef = useRef<Point | null>(null);
   const tiltActivity = useRef<Point | null>(null);
@@ -144,7 +147,9 @@ export default function IntroScene({
   const lastActivity = useRef(0);
   const restingRef = useRef(false);
   const pointerOnArtwork = useMotionValue<Point | null>(null);
-  const { x: panX, y: panY, backdropX, backdropY, move: panTo } = useIntroPan();
+  const { x: panX, y: panY, backdropX, backdropY, move: panTo, stop: stopPan } = useIntroPan();
+  const markerX = useTransform(panX, (x) => STAGE_CENTER.x - x);
+  const markerY = useTransform(panY, (y) => STAGE_CENTER.y - y);
   const [imagesReady, setImagesReady] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
   const [explanation, setExplanation] = useState<IntroExplanation | null>(null);
@@ -320,12 +325,12 @@ export default function IntroScene({
     panTo(NO_PAN, ENTER_PLAY_RESET_SECONDS, () => {
       panTo({ x: 0, y: STAGE_CENTER.y - INTRO_RABBIT_HOLE.y }, ENTER_PLAY_CENTER_SECONDS, () => {
         frame = window.requestAnimationFrame(() => {
-          frame = window.requestAnimationFrame(onEnterPlay);
+          frame = window.requestAnimationFrame(() => onEnterPlay({ x: panX, y: panY, backdropX, backdropY, move: panTo, stop: stopPan }));
         });
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [cancelPointerRead, clearDwell, clearExplanationLeave, onEnterPlay, panTo, panY, reassemble, resetTilt, starting]);
+  }, [backdropX, backdropY, cancelPointerRead, clearDwell, clearExplanationLeave, onEnterPlay, panTo, panX, panY, reassemble, resetTilt, starting, stopPan]);
 
   const pointAt = (chapter: ChapterId, point: Point | null) => {
     if (!canExplain || !showChapters || returningRef.current || restingRef.current) return;
@@ -581,11 +586,12 @@ export default function IntroScene({
         ref={sceneRef}
         className={styles.introScene}
         style={stageStyle}
-        aria-label="Looking-Glass World introduction"
+        aria-label={playActive ? 'Original chapter artwork' : 'Looking-Glass World introduction'}
         data-intro-scene
         data-intro-leaving={starting || undefined}
-        data-intro-explanation={explanation?.kind}
-        data-intro-reading={reading?.chapter}
+        data-intro-in-map={playActive || undefined}
+        data-intro-explanation={isPresent ? explanation?.kind : undefined}
+        data-intro-reading={isPresent ? reading?.chapter : undefined}
         data-intro-scroll-locked={Boolean(reading || returning) || undefined}
         data-intro-letter-phase={phase}
         onClick={handleClick}
@@ -631,10 +637,11 @@ export default function IntroScene({
                     type="button"
                     className={styles.introOrigin}
                     data-intro-rabbit-hole
-                    aria-label="Rabbit hole mirror"
+                    data-d12-center-marker={playActive || undefined}
+                    aria-label={playActive ? 'Current map position' : 'Rabbit hole mirror'}
                     aria-pressed={mirrorOpen}
                     disabled={starting}
-                    style={{ left: INTRO_RABBIT_HOLE.x, top: INTRO_RABBIT_HOLE.y }}
+                    style={{ left: playActive ? markerX : INTRO_RABBIT_HOLE.x, top: playActive ? markerY : INTRO_RABBIT_HOLE.y }}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ duration: TITLE_FADE, ease: 'easeOut' }}
@@ -671,7 +678,7 @@ export default function IntroScene({
                 );
               })}
 
-              {showChapters && INTRO_TITLES.map(({ edge, center }) => (
+              {!playActive && showChapters && INTRO_TITLES.map(({ edge, center }) => (
                 <IntroChapterDescription
                   key={edge.chapter.id}
                   chapter={edge.chapter.id}
@@ -681,15 +688,17 @@ export default function IntroScene({
                 />
               ))}
 
-              <IntroChrome
-                settings={settings}
-                animation={animation}
-                interactive={interactive}
-                canExplain={canExplain}
-                panel={explanation?.kind === 'chapter' ? undefined : explanation?.kind}
-                leaving={starting}
-                onReveal={() => setCopyVisible(true)}
-              />
+              {!playActive && (
+                <IntroChrome
+                  settings={settings}
+                  animation={animation}
+                  interactive={interactive}
+                  canExplain={canExplain}
+                  panel={explanation?.kind === 'chapter' ? undefined : explanation?.kind}
+                  leaving={starting}
+                  onReveal={() => setCopyVisible(true)}
+                />
+              )}
             </motion.div>
           </div>
         </div>

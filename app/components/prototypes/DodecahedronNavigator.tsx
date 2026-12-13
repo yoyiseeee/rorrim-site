@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef } from 'react';
-import type { MutableRefObject } from 'react';
+import { useReducedMotion } from 'framer-motion';
 import * as THREE from 'three';
 import styles from './InfiniteNodeMapPrototype.module.css';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
@@ -10,11 +10,6 @@ import { CHAPTERS } from './infiniteNodeMapModel';
 import type { ChapterConfig, ChapterId, NodeDirection } from './infiniteNodeMapModel';
 import { assetPath } from '../../utils/assetPath';
 
-const D12_SIZE = {
-  width: 190,
-  height: 140,
-};
-
 const D12_RENDER_SIZE = {
   width: 380,
   height: 280,
@@ -22,6 +17,7 @@ const D12_RENDER_SIZE = {
 
 const MODEL_RADIUS = 1.14;
 const TEXTURE_SIZE = 2048;
+const RASTER_TEXTURE_SIZE = 1024;
 const FRONT_NORMAL = new THREE.Vector3(0, 0, 1);
 const ORDERED_DIRECTIONS: NodeDirection[] = ['up', 'topRight', 'bottomRight', 'bottomLeft', 'topLeft'];
 const TEXTURE_VERTEX_ANGLES = [-126, -54, 18, 90, 162];
@@ -78,6 +74,8 @@ export default function DodecahedronNavigator({
   interactive = false,
   rollSignal = 0,
   rollTargetFaceIndex = currentFaceIndex,
+  readoutChapter,
+  rollDuration = D12_ROLL_DURATION_MS,
   visualMode = 'chapters',
   onClick,
 }: {
@@ -88,6 +86,8 @@ export default function DodecahedronNavigator({
   interactive?: boolean;
   rollSignal?: number;
   rollTargetFaceIndex?: number;
+  readoutChapter?: ChapterId;
+  rollDuration?: number;
   visualMode?: D12VisualMode;
   onClick?: () => void;
 }) {
@@ -95,8 +95,10 @@ export default function DodecahedronNavigator({
   const groupRef = useRef<THREE.Group | null>(null);
   const facesRef = useRef<PentagonFace[]>([]);
   const targetQuaternionRef = useRef(new THREE.Quaternion());
+  const requestRender = useRef<(() => void) | null>(null);
+  const lastRollSignal = useRef(0);
+  const reducedMotion = Boolean(useReducedMotion());
   const rollRef = useRef<{
-    signal: number;
     startTime: number;
     duration: number;
     from: THREE.Quaternion;
@@ -108,7 +110,7 @@ export default function DodecahedronNavigator({
     tumbleTurns: number;
     twistTurns: number;
   } | null>(null);
-  const currentFaceIndexRef = useRef(currentFaceIndex);
+  const currentFaceRef = useRef({ faceIndex: currentFaceIndex, chapter: readoutChapter });
   const frameRef = useRef<number | null>(null);
 
   const textureSignature = useMemo(() => (
@@ -125,30 +127,34 @@ export default function DodecahedronNavigator({
   const safeLineWidth = Math.max(0.25, Math.min(4, lineWidth));
 
   useEffect(() => {
-    currentFaceIndexRef.current = currentFaceIndex;
-    updateTargetQuaternion(currentFaceIndex, facesRef.current, targetQuaternionRef);
-  }, [currentFaceIndex]);
+    currentFaceRef.current = { faceIndex: currentFaceIndex, chapter: readoutChapter };
+    targetQuaternionRef.current.copy(getFaceQuaternion(currentFaceIndex, facesRef.current, readoutChapter));
+    requestRender.current?.();
+  }, [currentFaceIndex, readoutChapter]);
 
   useEffect(() => {
-    if (rollSignal <= 0 || rollRef.current?.signal === rollSignal) return;
+    if (rollSignal <= 0 || lastRollSignal.current === rollSignal) return;
+    lastRollSignal.current = rollSignal;
+    if (reducedMotion || !groupRef.current) return;
 
-    const from = groupRef.current?.quaternion.clone() ?? targetQuaternionRef.current.clone();
-    const to = getFaceQuaternion(rollTargetFaceIndex, facesRef.current);
+    const from = groupRef.current.quaternion.clone();
+    const to = getFaceQuaternion(rollTargetFaceIndex, facesRef.current, readoutChapter);
+    const shortRoll = rollDuration < D12_ROLL_DURATION_MS;
     targetQuaternionRef.current.copy(to);
     rollRef.current = {
-      signal: rollSignal,
       startTime: performance.now(),
-      duration: D12_ROLL_DURATION_MS,
+      duration: rollDuration,
       from,
       to,
       spinAxis: getRollAxis(rollSignal, rollTargetFaceIndex, 0),
       tumbleAxis: getRollAxis(rollSignal, rollTargetFaceIndex, 1),
       twistAxis: getRollAxis(rollSignal, rollTargetFaceIndex, 2),
-      spinTurns: getRollTurns(rollSignal, rollTargetFaceIndex, 0, 6, 4),
-      tumbleTurns: getRollTurns(rollSignal, rollTargetFaceIndex, 1, 5, 4),
-      twistTurns: getRollTurns(rollSignal, rollTargetFaceIndex, 2, 4, 3),
+      spinTurns: shortRoll ? 1 : getRollTurns(rollSignal, rollTargetFaceIndex, 0, 6, 4),
+      tumbleTurns: shortRoll ? 0 : getRollTurns(rollSignal, rollTargetFaceIndex, 1, 5, 4),
+      twistTurns: shortRoll ? 0 : getRollTurns(rollSignal, rollTargetFaceIndex, 2, 4, 3),
     };
-  }, [rollSignal, rollTargetFaceIndex]);
+    requestRender.current?.();
+  }, [readoutChapter, reducedMotion, rollDuration, rollSignal, rollTargetFaceIndex]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -169,7 +175,11 @@ export default function DodecahedronNavigator({
       camera.position.set(0, 0, 5);
       camera.lookAt(0, 0, 0);
 
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+      try {
+        renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+      } catch {
+        return;
+      }
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(D12_RENDER_SIZE.width, D12_RENDER_SIZE.height, false);
       renderer.setClearColor(0xffffff, 0);
@@ -215,37 +225,37 @@ export default function DodecahedronNavigator({
 
       groupRef.current = group;
       scene.add(group);
-      updateTargetQuaternion(currentFaceIndexRef.current, faces, targetQuaternionRef);
+      const { faceIndex, chapter } = currentFaceRef.current;
+      targetQuaternionRef.current.copy(getFaceQuaternion(faceIndex, faces, chapter));
+      group.quaternion.copy(targetQuaternionRef.current);
 
-      const render = () => {
-        const currentGroup = groupRef.current;
-        if (currentGroup) {
-          const roll = rollRef.current;
-          if (roll) {
-            const progress = Math.min(1, Math.max(0, (performance.now() - roll.startTime) / roll.duration));
-            const faceProgress = easeInOutQuint(progress);
-            const rotationProgress = easeInOutCubic(progress);
-            const base = roll.from.clone().slerp(roll.to, faceProgress);
-            const spinA = Math.PI * 2 * roll.spinTurns * rotationProgress;
-            const spinB = Math.PI * 2 * roll.tumbleTurns * rotationProgress;
-            const spinC = Math.PI * 2 * roll.twistTurns * rotationProgress;
-            const spinQuaternion = new THREE.Quaternion().setFromAxisAngle(roll.spinAxis, spinA);
-            const tumbleQuaternion = new THREE.Quaternion().setFromAxisAngle(roll.tumbleAxis, spinB);
-            const twistQuaternion = new THREE.Quaternion().setFromAxisAngle(roll.twistAxis, spinC);
-            currentGroup.quaternion.copy(base).multiply(spinQuaternion).multiply(tumbleQuaternion).multiply(twistQuaternion);
-            if (progress >= 1) {
-              currentGroup.quaternion.copy(roll.to);
-              rollRef.current = null;
-            }
-          } else {
-            currentGroup.quaternion.slerp(targetQuaternionRef.current, 0.085);
+      const turn = new THREE.Quaternion();
+      const render = (time: number) => {
+        frameRef.current = null;
+        const roll = rollRef.current;
+        if (roll) {
+          const progress = Math.min(1, Math.max(0, (time - roll.startTime) / roll.duration));
+          const angle = Math.PI * 2 * easeInOutCubic(progress);
+          group.quaternion.copy(roll.from).slerp(roll.to, easeInOutQuint(progress));
+          group.quaternion.multiply(turn.setFromAxisAngle(roll.spinAxis, roll.spinTurns * angle));
+          group.quaternion.multiply(turn.setFromAxisAngle(roll.tumbleAxis, roll.tumbleTurns * angle));
+          group.quaternion.multiply(turn.setFromAxisAngle(roll.twistAxis, roll.twistTurns * angle));
+          if (progress >= 1) {
+            group.quaternion.copy(roll.to);
+            rollRef.current = null;
           }
+        } else if (reducedMotion || group.quaternion.angleTo(targetQuaternionRef.current) < 0.008) {
+          group.quaternion.copy(targetQuaternionRef.current);
+        } else {
+          group.quaternion.slerp(targetQuaternionRef.current, 0.2);
         }
         renderer?.render(scene, camera);
-        frameRef.current = window.requestAnimationFrame(render);
+        if (rollRef.current || group.quaternion.angleTo(targetQuaternionRef.current) > 0.0001) requestRender.current?.();
       };
-
-      render();
+      requestRender.current = () => {
+        if (frameRef.current === null) frameRef.current = window.requestAnimationFrame(render);
+      };
+      requestRender.current();
     }
 
     buildScene();
@@ -256,6 +266,8 @@ export default function DodecahedronNavigator({
         window.cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
       }
+      requestRender.current = null;
+      rollRef.current = null;
       textures.forEach((texture) => texture.dispose());
       textures = [];
       materials.forEach((material) => material.dispose());
@@ -265,7 +277,7 @@ export default function DodecahedronNavigator({
       groupRef.current = null;
       facesRef.current = [];
     };
-  }, [chaptersByDirection, safeLineWidth, safeModelScale, textureSignature, visualMode]);
+  }, [chaptersByDirection, reducedMotion, safeLineWidth, safeModelScale, textureSignature, visualMode]);
 
   return (
     <aside
@@ -273,6 +285,9 @@ export default function DodecahedronNavigator({
       aria-label={interactive ? 'Roll D12 chapter dice' : 'D12 face navigator'}
       role={interactive ? 'button' : undefined}
       tabIndex={interactive ? 0 : undefined}
+      data-d12-model={visualMode}
+      data-d12-front={currentFaceIndex}
+      data-d12-readout={readoutChapter}
       onClick={interactive ? (event) => {
         event.stopPropagation();
         onClick?.();
@@ -288,18 +303,16 @@ export default function DodecahedronNavigator({
   );
 }
 
-function updateTargetQuaternion(
-  currentFaceIndex: number,
-  faces: PentagonFace[],
-  targetQuaternionRef: MutableRefObject<THREE.Quaternion>,
-) {
-  targetQuaternionRef.current = getFaceQuaternion(currentFaceIndex, faces);
-}
-
-function getFaceQuaternion(currentFaceIndex: number, faces: PentagonFace[]) {
+function getFaceQuaternion(currentFaceIndex: number, faces: PentagonFace[], chapter?: ChapterId) {
   const face = faces.find((item) => item.faceIndex === currentFaceIndex);
   const normal = face?.normal ?? new THREE.Vector3(...(DODECAHEDRON_FACES[currentFaceIndex]?.normal ?? [0, 0, 1])).normalize();
-  return new THREE.Quaternion().setFromUnitVectors(normal, FRONT_NORMAL);
+  const front = new THREE.Quaternion().setFromUnitVectors(normal, FRONT_NORMAL);
+  if (!face || !chapter) return front;
+  const edge = face.edgeMappings.findIndex((mapping) => mapping.chapter === chapter);
+  if (edge < 0) return front;
+  const midpoint = face.vertices[edge].clone().add(face.vertices[(edge + 1) % face.vertices.length])
+    .multiplyScalar(0.5).sub(face.center).applyQuaternion(front);
+  return new THREE.Quaternion().setFromAxisAngle(FRONT_NORMAL, Math.PI / 2 - Math.atan2(midpoint.y, midpoint.x)).multiply(front);
 }
 
 function easeInOutQuint(value: number) {
@@ -537,11 +550,12 @@ function createDodecahedronFillGeometry(faces: PentagonFace[]) {
 
 function createFaceTexture(images: ChapterImageMap, edgeMappings: EdgeMapping[], visualMode: D12VisualMode) {
   const canvas = document.createElement('canvas');
-  canvas.width = TEXTURE_SIZE;
-  canvas.height = TEXTURE_SIZE;
+  canvas.width = RASTER_TEXTURE_SIZE;
+  canvas.height = RASTER_TEXTURE_SIZE;
   const context = canvas.getContext('2d');
   if (!context) return new THREE.CanvasTexture(canvas);
 
+  context.scale(RASTER_TEXTURE_SIZE / TEXTURE_SIZE, RASTER_TEXTURE_SIZE / TEXTURE_SIZE);
   const points = createTexturePentagonPoints();
   context.fillStyle = '#fff';
   context.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
@@ -554,11 +568,11 @@ function createFaceTexture(images: ChapterImageMap, edgeMappings: EdgeMapping[],
     drawChapterNumberImages(context, images, edgeMappings, points);
   } else {
     drawChapterImages(context, images, edgeMappings, points);
+    context.fillStyle = '#000';
+    context.beginPath();
+    context.arc(TEXTURE_SIZE / 2, TEXTURE_SIZE / 2, 18, 0, Math.PI * 2);
+    context.fill();
   }
-  context.fillStyle = '#000';
-  context.beginPath();
-  context.arc(TEXTURE_SIZE / 2, TEXTURE_SIZE / 2, 18, 0, Math.PI * 2);
-  context.fill();
   context.restore();
 
   const texture = new THREE.CanvasTexture(canvas);

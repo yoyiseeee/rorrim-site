@@ -83,7 +83,7 @@ export function getEdge(vertices: PentagonPoint[], edgeIndex: number): { start: 
 }
 
 export function placeNeighborPentagon(
-  parentTile: PentagonPatchTile,
+  parentTile: Pick<PentagonPatchTile, 'faceIndex' | 'centerPoint' | 'radius' | 'vertices'>,
   parentEdgeIndex: number,
   neighborFaceIndex: number,
   neighborEdgeIndex: number,
@@ -283,7 +283,7 @@ function createTile({
 }
 
 function isOutsideParent(
-  parentTile: PentagonPatchTile,
+  parentTile: Pick<PentagonPatchTile, 'centerPoint'>,
   neighborCenter: PentagonPoint,
   parentEdge: { start: PentagonPoint; end: PentagonPoint },
 ): boolean {
