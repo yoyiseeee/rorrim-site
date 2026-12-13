@@ -3,15 +3,15 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { createPortal } from 'react-dom';
 import { ChapterImage, preloadChapterImage } from './ChapterImage';
-import IntroScene, { INTRO_DESIGN_VIEWPORT } from './IntroScene';
+import IntroScene from './IntroScene';
+import { getIntroViewportScale, INTRO_RABBIT_HOLE, INTRO_TITLES, MAP_REFERENCE_SCALE } from './introArtworkLayout';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import MetadataGalleryExperience from './MetadataGalleryExperience';
 import NoiseChapter, { preloadNoiseEruptionImages } from '../chapters/NoiseChapter';
 import ParadoxChapter from '../chapters/ParadoxChapter';
-import DodecahedronNavigator, { D12_ROLL_DURATION_MS, preloadDodecahedronImages } from './DodecahedronNavigator';
-import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
 import InfiniteNodeMapDevPanel from './InfiniteNodeMapDevPanel';
 import TypographyEnginePanel from './TypographyEnginePanel';
 import {
@@ -25,6 +25,7 @@ import {
   type TypographyPreset,
 } from './typographyEngineState';
 import {
+  D12_ROLL_DURATION_MS,
   DODECAHEDRON_FACES,
   DODECAHEDRON_EDGE_CHAPTERS,
   getDodecahedronEdgeChapter,
@@ -45,7 +46,6 @@ import {
   createOriginNodeRecord,
   createPentagonUnit,
   CHAPTERS,
-  CHAPTER_VISUAL_WIDTH,
   getImageAspect,
   getNodePhase,
   getPentagonTargetPosition,
@@ -87,16 +87,12 @@ import {
 } from './noclippingMirrorProductCrops';
 import { assetPath } from '../../utils/assetPath';
 
+const DodecahedronNavigator = dynamic(() => import('./DodecahedronNavigator'), { ssr: false });
+
 const DEFAULT_VIEWPORT = {
   width: 1440,
   height: 900,
 };
-const MAP_DESIGN_VIEWPORT = {
-  width: 2560,
-  height: 1440,
-};
-const MIN_VIEWPORT_FIT_SCALE = 0.72;
-
 const ORIGIN_COORD: NodeCoord = { q: 0, r: 0 };
 const ORIGIN_KEY = nodeKey(ORIGIN_COORD);
 const ORIGIN_PLAY_NODE_ID = 'play:origin';
@@ -107,12 +103,16 @@ const SNAP_MAX_DISTANCE = 540;
 const ACTIVE_SNAP_DISTANCE = 70;
 const DRAG_REVEAL_RATIO = 0.34;
 const DRAG_SPEED_MULTIPLIER = 1.55;
-const HIDDEN_CURSOR_CLICK_MOVE_LIMIT = 3;
-const HIDDEN_CURSOR_CLICK_TIME_LIMIT_MS = 220;
-const HIDDEN_CURSOR_CLICK_SPEED_LIMIT = 0.018;
+const MAP_CLICK_MOVE_LIMIT = 3;
+const MAP_CLICK_TIME_LIMIT_MS = 220;
+const MAP_CLICK_SPEED_LIMIT = 0.018;
 const RELEASE_PROJECTION_MS = 180;
 const MAP_FOCUS_OFFSET_Y = 300;
-const CHAPTER_GATE_SCALE = 1.75;
+const PLAY_TITLE_LAYOUT = new Map(INTRO_TITLES.map(({ edge, center, width }) => [edge.chapter.id, {
+  x: (center.x - INTRO_RABBIT_HOLE.x) / MAP_REFERENCE_SCALE,
+  y: (center.y - INTRO_RABBIT_HOLE.y) / MAP_REFERENCE_SCALE,
+  width: width / MAP_REFERENCE_SCALE,
+}]));
 const CHAPTER_PORTAL_FADE_IN_MS = 1400;
 const CHAPTER_PORTAL_FADE_OUT_MS = 1600;
 const CHAPTER_PORTAL_UNMOUNT_BUFFER_MS = 120;
@@ -221,6 +221,7 @@ type TopologyGate = {
   chapter: ChapterConfig;
   x: number;
   y: number;
+  width: number;
   revealIndex: number;
 };
 type PlayNodeRecord = {
@@ -469,12 +470,6 @@ function MountedInfiniteNodeMapPrototype() {
   const [pauseDiceFaceIndex, setPauseDiceFaceIndex] = useState(0);
   const [introStarting, setIntroStarting] = useState(false);
   const [mouseVisualShift, setMouseVisualShift] = useState({ x: 0, y: 0 });
-  const [customCursor, setCustomCursor] = useState({
-    x: DEFAULT_VIEWPORT.width / 2,
-    y: DEFAULT_VIEWPORT.height / 2,
-    size: DEFAULT_PROTOTYPE_SETTINGS.cursorMinSize,
-  });
-  const [customCursorInDevPanel, setCustomCursorInDevPanel] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [playCameraState, setPlayCameraState] = useState<CameraState>('idle');
   const [cameraPanelMode, setCameraPanelMode] = useState<CameraPanelMode>(null);
@@ -563,24 +558,14 @@ function MountedInfiniteNodeMapPrototype() {
     startNodeKey: string;
     moved: boolean;
     canOpenOnRelease: boolean;
+    startsOnGate: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    if (!devPanelOpen) {
-      const frame = window.requestAnimationFrame(() => setCustomCursorInDevPanel(false));
-      return () => window.cancelAnimationFrame(frame);
-    }
-    return undefined;
-  }, [devPanelOpen]);
   const cameraFrameRef = useRef<number | null>(null);
   const motionFrameRef = useRef<number | null>(null);
   const visualFrameRef = useRef<number | null>(null);
-  const customCursorFrameRef = useRef<number | null>(null);
   const mouseVisualShiftRef = useRef(mouseVisualShift);
   const mouseVisualTargetRef = useRef(mouseVisualShift);
-  const lastPointerRef = useRef({ x: DEFAULT_VIEWPORT.width / 2, y: DEFAULT_VIEWPORT.height / 2 });
-  const customCursorRef = useRef(customCursor);
-  const customCursorTargetRef = useRef(customCursor);
   const storageReadyRef = useRef(false);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const playCameraStateRef = useRef<CameraState>('idle');
@@ -645,46 +630,6 @@ function MountedInfiniteNodeMapPrototype() {
       y: normalizedY * range,
     });
   }, [setMouseVisualTarget]);
-
-  const startCustomCursorAnimation = useCallback(() => {
-    if (customCursorFrameRef.current !== null) return;
-
-    const tick = () => {
-      const current = customCursorRef.current;
-      const target = customCursorTargetRef.current;
-      const ease = settingsRef.current.cursorEase;
-      const next = {
-        x: target.x,
-        y: target.y,
-        size: current.size + (target.size - current.size) * ease,
-      };
-      const sizeDistance = Math.abs(target.size - next.size);
-
-      if (sizeDistance < 0.05) {
-        customCursorRef.current = target;
-        setCustomCursor(target);
-        customCursorFrameRef.current = null;
-        return;
-      }
-
-      customCursorRef.current = next;
-      setCustomCursor(next);
-      customCursorFrameRef.current = window.requestAnimationFrame(tick);
-    };
-
-    customCursorFrameRef.current = window.requestAnimationFrame(tick);
-  }, []);
-
-  const updateCustomCursorTarget = useCallback((clientX: number, clientY: number) => {
-    const next = {
-      x: clientX,
-      y: clientY,
-      size: getCustomCursorSize(displayScaleRef.current, settingsRef.current),
-    };
-    customCursorTargetRef.current = next;
-    startCustomCursorAnimation();
-  }, [startCustomCursorAnimation]);
-
 
   const stopDimensionCamera = useCallback(() => {
     if (dimensionFrameRef.current !== null) {
@@ -1008,14 +953,15 @@ function MountedInfiniteNodeMapPrototype() {
       const previousViewport = viewportRef.current;
       const previousDisplayScale = displayScaleRef.current;
       const previousOffset = offsetRef.current;
-      const previousFocus = getCameraFocusPoint(previousViewport);
+      const forPlay = appModeRef.current === 'play';
+      const previousFocus = getCameraFocusPoint(previousViewport, forPlay);
       const focusedWorld = {
         x: (previousFocus.x - previousOffset.x) / previousDisplayScale,
         y: (previousFocus.y - previousOffset.y) / previousDisplayScale,
       };
       const nextViewport = { width, height };
       const nextDisplayScale = scaleRef.current * getViewportFitScale(nextViewport);
-      const nextFocus = getCameraFocusPoint(nextViewport);
+      const nextFocus = getCameraFocusPoint(nextViewport, forPlay);
       const nextOffset = {
         x: nextFocus.x - focusedWorld.x * nextDisplayScale,
         y: nextFocus.y - focusedWorld.y * nextDisplayScale,
@@ -1127,17 +1073,15 @@ function MountedInfiniteNodeMapPrototype() {
   }, [playIdleClockVisible]);
 
   useEffect(() => {
-    const resetTimeout = window.setTimeout(() => setHudDockSettled(false), 0);
-    if (appMode !== 'play') {
-      return () => window.clearTimeout(resetTimeout);
-    }
+    if (appMode !== 'play' || !settings.showPentagonGuide) return;
 
+    const resetTimeout = window.setTimeout(() => setHudDockSettled(false), 0);
     const settleTimeout = window.setTimeout(() => setHudDockSettled(true), 3400);
     return () => {
       window.clearTimeout(resetTimeout);
       window.clearTimeout(settleTimeout);
     };
-  }, [appMode]);
+  }, [appMode, settings.showPentagonGuide]);
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -1199,10 +1143,6 @@ function MountedInfiniteNodeMapPrototype() {
         window.cancelAnimationFrame(visualFrameRef.current);
         visualFrameRef.current = null;
       }
-      if (customCursorFrameRef.current !== null) {
-        window.cancelAnimationFrame(customCursorFrameRef.current);
-        customCursorFrameRef.current = null;
-      }
       if (playBlockedPromptTimeoutRef.current !== null) {
         window.clearTimeout(playBlockedPromptTimeoutRef.current);
         playBlockedPromptTimeoutRef.current = null;
@@ -1234,35 +1174,6 @@ function MountedInfiniteNodeMapPrototype() {
       setMouseVisualTarget({ x: 0, y: 0 });
     }
   }, [settings.parallaxEnabled, settings.parallaxRange, setMouseVisualTarget]);
-
-  useEffect(() => {
-    const pointer = lastPointerRef.current;
-    updateCustomCursorTarget(pointer.x, pointer.y);
-  }, [
-    displayScale,
-    settings.cursorEase,
-    settings.cursorMaxSize,
-    settings.cursorMinSize,
-    settings.cursorSizeScale,
-    updateCustomCursorTarget,
-  ]);
-
-  useEffect(() => {
-    if (appMode !== 'play' || !settings.hideSystemCursor) return undefined;
-
-    const onPointerMove = (event: PointerEvent) => {
-      const target = event.target;
-      setCustomCursorInDevPanel(
-        target instanceof Element &&
-          Boolean(target.closest('[data-dev-panel="true"]')),
-      );
-      lastPointerRef.current = { x: event.clientX, y: event.clientY };
-      updateCustomCursorTarget(event.clientX, event.clientY);
-    };
-
-    window.addEventListener('pointermove', onPointerMove);
-    return () => window.removeEventListener('pointermove', onPointerMove);
-  }, [appMode, settings.hideSystemCursor, updateCustomCursorTarget]);
 
   useEffect(() => {
     if (!navigator.mediaDevices?.addEventListener) return undefined;
@@ -1896,10 +1807,6 @@ function MountedInfiniteNodeMapPrototype() {
     CHAPTER_IMAGE_SRCS.forEach((src) => {
       preloadChapterImage(src);
     });
-    preloadDodecahedronImages([
-      ...CHAPTER_IMAGE_SRCS,
-      ...Object.values(d12ChapterNumberAssets).map((asset) => assetPath(asset.src)),
-    ]);
     preloadNoiseEruptionImages();
   }, []);
 
@@ -2045,15 +1952,18 @@ function MountedInfiniteNodeMapPrototype() {
   const playPatchRootNode = mapPreviewMode
     ? playNodes[ORIGIN_PLAY_NODE_ID] ?? createOriginPlayNode()
     : currentPlayNode;
+  const previewViewport = mapPreviewMode ? viewport : undefined;
+  const previewOffset = mapPreviewMode ? offset : undefined;
+  const previewScale = mapPreviewMode ? displayScale : undefined;
   const playPatchTiles = useMemo(() => createPlayPatchTiles({
     currentNode: playPatchRootNode,
     playNodes,
     radius: playPatchRadius,
     previewMode: mapPreviewMode,
-    viewport,
-    offset,
-    scale: displayScale,
-  }), [displayScale, mapPreviewMode, offset, playNodes, playPatchRadius, playPatchRootNode, viewport]);
+    viewport: previewViewport,
+    offset: previewOffset,
+    scale: previewScale,
+  }), [mapPreviewMode, playNodes, playPatchRadius, playPatchRootNode, previewOffset, previewScale, previewViewport]);
   const playTopologyNodes = useMemo(() => (
     mapPreviewMode
       ? []
@@ -2075,12 +1985,12 @@ function MountedInfiniteNodeMapPrototype() {
   }, [playPatchRadius]);
 
   useEffect(() => {
-    if (appMode !== 'play') return;
+    if (appMode !== 'play' || !settings.showPentagonGuide) return;
     auditPlayTopology(playPatchTiles, {
       mode: mapPreviewMode ? 'overview' : 'play',
       currentNodeId: currentPlayNodeId,
     });
-  }, [appMode, currentPlayNodeId, mapPreviewMode, playPatchTiles]);
+  }, [appMode, currentPlayNodeId, mapPreviewMode, playPatchTiles, settings.showPentagonGuide]);
 
   const mapStyle = useMemo(() => createMapStyle(settings), [settings]);
   const visualLayerShift = {
@@ -2161,12 +2071,15 @@ function MountedInfiniteNodeMapPrototype() {
   const enterPlay = useCallback(() => {
     const centeredOffset = getCameraFocusPoint(viewportRef.current, true);
     offsetRef.current = centeredOffset;
+    scaleRef.current = 1;
+    displayScaleRef.current = getViewportFitScale(viewportRef.current);
     setOffset(centeredOffset);
+    setScale(1);
     currentFaceIndexRef.current = 0;
     currentFaceRotationRef.current = 0;
     currentChapterTypeRef.current = null;
     playMovingRef.current = false;
-    const originPlayNode = createOriginPlayNode(settingsRef.current.pentagonRotation);
+    const originPlayNode = createOriginPlayNode();
     playNodesRef.current = { [ORIGIN_PLAY_NODE_ID]: originPlayNode };
     currentPlayNodeIdRef.current = ORIGIN_PLAY_NODE_ID;
     nextPlayNodeSerialRef.current = 1;
@@ -2987,7 +2900,7 @@ function MountedInfiniteNodeMapPrototype() {
   const chapterPortalActive = chapterPortalPhase !== 'idle';
   const chapterPortalFaceIndex = chapterPortalDiceStep % DODECAHEDRON_FACES.length;
 
-  const handleHiddenCursorViewportClick = () => {
+  const openChapterAtFocus = () => {
     if (activeMirrorNodeKey) return;
 
     if (appModeRef.current === 'play') {
@@ -3048,19 +2961,8 @@ function MountedInfiniteNodeMapPrototype() {
     setDimensionCameraError('摄像头未开启，无法识别挥手。\nCamera is not available.');
   };
 
-  const cameraCursorActive = cameraPanelMode !== null ||
-    playCameraState === 'requesting' ||
-    playCameraState === 'selecting-device';
-  const shouldHideSystemCursor = appMode === 'play' &&
-    settings.hideSystemCursor &&
-    !cameraCursorActive;
-  const customCursorVisible = appMode === 'play' &&
-    settings.hideSystemCursor &&
-    !playPaused &&
-    !customCursorInDevPanel &&
-    !cameraCursorActive &&
-    !activeExperience &&
-    !activeMirrorNodeKey;
+  const centeredNode = playTopologyNodes.find(({ tile }) => tile.nodeId === currentPlayNodeId)?.node;
+  const showPlayAnchor = appMode === 'play' && showDots && !activeExperience && activeMirrorChapterType !== 'dimension';
   const playHudRows = [
     { kind: 'zh', text: '面' },
     { kind: 'en', text: 'Face' },
@@ -3096,11 +2998,11 @@ function MountedInfiniteNodeMapPrototype() {
 
   return (
     <main
-      className={`${styles.viewport}${playPaused ? ` ${styles.paused}` : ''}${shouldHideSystemCursor ? ` ${styles.hideCursor}` : ''}${(devPanelOpen || typographyPanelOpen) ? ` ${styles.controlsVisible}` : ''}`}
+      className={`${styles.viewport}${playPaused ? ` ${styles.paused}` : ''}`}
+      data-play-viewport={(appMode === 'play' && !activeExperience && !activeMirrorNodeKey) || undefined}
       style={mapStyle}
       onPointerDown={(event) => {
         if (appMode === 'intro') return;
-        updateCustomCursorTarget(event.clientX, event.clientY);
         if (activeExperience) return;
         if (playPaused) {
           event.preventDefault();
@@ -3111,6 +3013,7 @@ function MountedInfiniteNodeMapPrototype() {
         if (paused || event.button !== 0) return;
         cancelCameraFrame();
         cancelMotionFrame();
+        const startsOnGate = event.target instanceof Element && Boolean(event.target.closest('[data-play-gate]'));
         dragRef.current = {
           pointerId: event.pointerId,
           startX: event.clientX,
@@ -3125,15 +3028,13 @@ function MountedInfiniteNodeMapPrototype() {
           velocityY: 0,
           startNodeKey: currentKeyRef.current,
           moved: false,
-          canOpenOnRelease: appMode === 'play' && settings.hideSystemCursor && !devPanelOpen,
+          canOpenOnRelease: !devPanelOpen && !typographyPanelOpen && !mapPreviewMode && !startsOnGate,
+          startsOnGate,
         };
-        event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
         if (appMode === 'intro') return;
-        updateCustomCursorTarget(event.clientX, event.clientY);
         if (activeExperience) return;
-        lastPointerRef.current = { x: event.clientX, y: event.clientY };
         updateMouseVisualTarget(event.clientX, event.clientY);
         const drag = dragRef.current;
         if (paused || !drag || drag.pointerId !== event.pointerId) return;
@@ -3142,9 +3043,11 @@ function MountedInfiniteNodeMapPrototype() {
         const deltaX = event.clientX - drag.lastX;
         const deltaY = event.clientY - drag.lastY;
         const totalDistance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
-        if (totalDistance > HIDDEN_CURSOR_CLICK_MOVE_LIMIT) {
+        if (!drag.moved && totalDistance > MAP_CLICK_MOVE_LIMIT) {
           drag.moved = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
         }
+        if (!drag.moved) return;
         drag.velocityX = drag.velocityX * 0.72 + (deltaX / dt) * 0.28;
         drag.velocityY = drag.velocityY * 0.72 + (deltaY / dt) * 0.28;
         drag.lastX = event.clientX;
@@ -3175,21 +3078,25 @@ function MountedInfiniteNodeMapPrototype() {
         const startNodeKey = dragRef.current.startNodeKey;
         const moved = dragRef.current.moved;
         const canOpenOnRelease = dragRef.current.canOpenOnRelease;
+        const startsOnGate = dragRef.current.startsOnGate;
         const pressDuration = event.timeStamp - dragRef.current.startTime;
         const totalDistance = Math.hypot(event.clientX - dragRef.current.startX, event.clientY - dragRef.current.startY);
         const releaseSpeed = Math.hypot(releaseVelocity.x, releaseVelocity.y);
         dragRef.current = null;
-        event.currentTarget.releasePointerCapture(event.pointerId);
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        if (startsOnGate && !moved) return;
 
         if (appMode === 'play') {
           const isIntentionalClick = canOpenOnRelease &&
             !moved &&
-            totalDistance <= HIDDEN_CURSOR_CLICK_MOVE_LIMIT &&
-            pressDuration <= HIDDEN_CURSOR_CLICK_TIME_LIMIT_MS &&
-            releaseSpeed <= HIDDEN_CURSOR_CLICK_SPEED_LIMIT;
+            totalDistance <= MAP_CLICK_MOVE_LIMIT &&
+            pressDuration <= MAP_CLICK_TIME_LIMIT_MS &&
+            releaseSpeed <= MAP_CLICK_SPEED_LIMIT;
 
           if (isIntentionalClick) {
-            handleHiddenCursorViewportClick();
+            openChapterAtFocus();
             return;
           }
 
@@ -3199,12 +3106,12 @@ function MountedInfiniteNodeMapPrototype() {
 
         const isIntentionalClick = canOpenOnRelease &&
           !moved &&
-          totalDistance <= HIDDEN_CURSOR_CLICK_MOVE_LIMIT &&
-          pressDuration <= HIDDEN_CURSOR_CLICK_TIME_LIMIT_MS &&
-          releaseSpeed <= HIDDEN_CURSOR_CLICK_SPEED_LIMIT;
+          totalDistance <= MAP_CLICK_MOVE_LIMIT &&
+          pressDuration <= MAP_CLICK_TIME_LIMIT_MS &&
+          releaseSpeed <= MAP_CLICK_SPEED_LIMIT;
 
         if (isIntentionalClick) {
-          handleHiddenCursorViewportClick();
+          openChapterAtFocus();
           return;
         }
 
@@ -3255,6 +3162,7 @@ function MountedInfiniteNodeMapPrototype() {
     >
       <div
         className={styles.mapLayer}
+        data-play-map={appMode === 'play' || undefined}
         style={{
           '--visual-shift-x': `${visualLayerShift.x}px`,
           '--visual-shift-y': `${visualLayerShift.y}px`,
@@ -3262,15 +3170,22 @@ function MountedInfiniteNodeMapPrototype() {
         } as CSSProperties}
       >
         {appMode === 'play' && (
-          <PentagonPatchRenderer
-            tiles={playPatchTiles}
-            currentFaceIndex={currentFaceIndex}
-            onEdgeSelect={transitionThroughPlayEdge}
-            debug={settings.showPentagonGuide}
-            preview={mapPreviewMode}
-            lineOpacity={previewVisual.lineOpacity}
-            pointOpacity={previewVisual.pointOpacity}
-          />
+          <>
+            <div className={styles.mapBackdrop} aria-hidden="true" style={{
+              transform: `translate3d(${-offset.x / displayScale}px, ${-offset.y / displayScale}px, 0) scale(${1 / displayScale})`,
+            }} />
+            {(settings.showPentagonGuide || mapPreviewMode) && (
+              <PentagonPatchRenderer
+                tiles={playPatchTiles}
+                currentFaceIndex={currentFaceIndex}
+                onEdgeSelect={transitionThroughPlayEdge}
+                debug={settings.showPentagonGuide}
+                preview={mapPreviewMode}
+                lineOpacity={previewVisual.lineOpacity}
+                pointOpacity={previewVisual.pointOpacity}
+              />
+            )}
+          </>
         )}
 
         {appMode === 'play' && !mapPreviewMode && showChapters && playTopologyGates.map((gate) => {
@@ -3291,10 +3206,10 @@ function MountedInfiniteNodeMapPrototype() {
               chapter={gate.chapter}
               x={gate.x}
               y={gate.y}
+              width={gate.width}
               explored={gate.depth > 0}
               active={!mapPreviewMode && gate.tileId === currentPlayNodeId}
               onClick={!mapPreviewMode && gate.tileId === currentPlayNodeId ? () => transitionThroughPlayEdge(gate.edgeIndex) : undefined}
-              settings={settings}
               revealing={revealing}
               previewOpacity={previewOpacity}
               sequenceIndex={gate.revealIndex}
@@ -3317,8 +3232,7 @@ function MountedInfiniteNodeMapPrototype() {
             dimensionCanvasRef={dimensionCanvasRef}
             onStartDimensionCamera={startDimensionCamera}
             onChangeCamera={changeCamera}
-            onChapterNodeClick={tile.depth === 0 && currentChapterType ? handleChapterNodeClick : undefined}
-            showDots={showDots}
+            showDots={showDots && tile.nodeId !== currentPlayNodeId}
             settings={settings}
             flickerTime={flickerTime}
             previewOnly={mapPreviewMode || tile.nodeId === null || tile.previewOnly}
@@ -3349,10 +3263,17 @@ function MountedInfiniteNodeMapPrototype() {
         )}
       </div>
 
+      {showPlayAnchor && centeredNode && (
+        <PlayAnchor
+          chapter={currentChapterType}
+          scale={getViewportFitScale(viewport)}
+          onOpen={currentChapterType && !playMovingTargetTileId ? () => handleChapterNodeClick(centeredNode) : undefined}
+        />
+      )}
+
       {appMode === 'intro' && (
         <IntroScene
           viewport={viewport}
-          playReferenceScale={getViewportFitScale(INTRO_DESIGN_VIEWPORT)}
           settings={settings}
           showDots={showDots}
           showChapters={showChapters}
@@ -3363,38 +3284,40 @@ function MountedInfiniteNodeMapPrototype() {
 
       {appMode === 'play' && !activeExperience && (
         <>
-          <DodecahedronNavigator
-            currentFaceIndex={playPaused ? pauseDiceFaceIndex : currentFaceIndex}
-            chaptersByDirection={playCurrentChaptersByDirection}
-            modelScale={settings.d12Scale}
-            lineWidth={settings.d12LineWidth + (playPaused ? 0 : 1)}
-            interactive={playPaused}
-            rollSignal={pauseDiceRollSignal}
-            rollTargetFaceIndex={pauseDiceFaceIndex}
-            visualMode={playPaused ? 'chapters' : 'numbers'}
-            onClick={rollPauseDice}
-          />
-
-          <div className={`${styles.hudDock}${hudDockSettled ? ` ${styles.hudDockSettled}` : ''}`} aria-hidden="true">
-            <div className={styles.hudTrigger} />
-            <div className={styles.topHud}>
-              {playHudRows.map((row, index) => (
-                <span
-                  key={`${row.kind}-${index}`}
-                  className={row.kind === 'zh' ? styles.hudChinese : row.kind === 'en' ? styles.hudEnglish : undefined}
-                  style={{ '--hud-row-index': index } as CSSProperties}
-                >
-                  {row.text}
-                </span>
-              ))}
-            </div>
-          </div>
-          {settings.showPentagonGuide && (
-            <TopologyDebugOverlay
-              currentFaceIndex={currentFaceIndex}
-              currentFaceRotation={currentFaceRotation}
-              transition={lastTopologyTransition}
+          {playPaused && (
+            <DodecahedronNavigator
+              currentFaceIndex={pauseDiceFaceIndex}
+              chaptersByDirection={playCurrentChaptersByDirection}
+              modelScale={settings.d12Scale}
+              lineWidth={settings.d12LineWidth}
+              interactive
+              rollSignal={pauseDiceRollSignal}
+              rollTargetFaceIndex={pauseDiceFaceIndex}
+              onClick={rollPauseDice}
             />
+          )}
+          {settings.showPentagonGuide && (
+            <>
+              <div className={`${styles.hudDock}${hudDockSettled ? ` ${styles.hudDockSettled}` : ''}`} aria-hidden="true">
+                <div className={styles.hudTrigger} />
+                <div className={styles.topHud}>
+                  {playHudRows.map((row, index) => (
+                    <span
+                      key={`${row.kind}-${index}`}
+                      className={row.kind === 'zh' ? styles.hudChinese : row.kind === 'en' ? styles.hudEnglish : undefined}
+                      style={{ '--hud-row-index': index } as CSSProperties}
+                    >
+                      {row.text}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <TopologyDebugOverlay
+                currentFaceIndex={currentFaceIndex}
+                currentFaceRotation={currentFaceRotation}
+                transition={lastTopologyTransition}
+              />
+            </>
           )}
           <button
             type="button"
@@ -3522,18 +3445,6 @@ function MountedInfiniteNodeMapPrototype() {
         </div>
       )}
 
-      {customCursorVisible && (
-        <div
-          className={styles.customCursor}
-          aria-hidden="true"
-          style={{
-            '--custom-cursor-x': `${customCursor.x - (80 / 256) * customCursor.size}px`,
-            '--custom-cursor-y': `${customCursor.y - (38 / 256) * customCursor.size}px`,
-            '--custom-cursor-size': `${customCursor.size}px`,
-          } as CSSProperties}
-        />
-      )}
-
       {devPanelOpen && (
         <InfiniteNodeMapDevPanel
           settings={settings}
@@ -3545,8 +3456,6 @@ function MountedInfiniteNodeMapPrototype() {
           onResetExploration={resetExploration}
           onReset={resetSettings}
           onOpenTypography={() => setTypographyPanelOpen((open) => !open)}
-          onPanelPointerEnter={() => setCustomCursorInDevPanel(true)}
-          onPanelPointerLeave={() => setCustomCursorInDevPanel(false)}
         />
       )}
 
@@ -3562,8 +3471,6 @@ function MountedInfiniteNodeMapPrototype() {
           onImportText={importTypographyPreset}
           onCopy={copyTypographyPreset}
           onClose={() => setTypographyPanelOpen(false)}
-          onPanelPointerEnter={() => setCustomCursorInDevPanel(true)}
-          onPanelPointerLeave={() => setCustomCursorInDevPanel(false)}
         />
       )}
     </main>
@@ -4529,14 +4436,18 @@ function createTopologyGates(tiles: PlayPatchTile[], settings: PrototypeSettings
     .flatMap((tile) => tile.edges.flatMap((edge) => {
       const direction = NODE_DIRECTIONS[edge.edgeIndex];
       const chapter = getChapterConfig(edge.chapter);
+      const artwork = PLAY_TITLE_LAYOUT.get(chapter.id);
+      if (!artwork) return [];
+
       const outward = normalizePoint({
         x: edge.midpoint.x - tile.centerPoint.x,
         y: edge.midpoint.y - tile.centerPoint.y,
       });
       const chapterOffset = getChapterOffset(direction, settings);
       const titleOffset = getChapterTitleOffset(chapter.id, settings);
-      const x = edge.midpoint.x + outward.x * settings.chapterEdgeOffset + chapterOffset.x + titleOffset.x;
-      const y = edge.midpoint.y + outward.y * settings.chapterEdgeOffset + chapterOffset.y + titleOffset.y;
+      const home = tile.nodeId === ORIGIN_PLAY_NODE_ID;
+      const x = home ? artwork.x : edge.midpoint.x + outward.x * settings.chapterEdgeOffset + chapterOffset.x + titleOffset.x;
+      const y = home ? artwork.y : edge.midpoint.y + outward.y * settings.chapterEdgeOffset + chapterOffset.y + titleOffset.y;
       const dedupeKey = `${chapter.id}:${Math.round(edge.midpoint.x * 100) / 100}:${Math.round(edge.midpoint.y * 100) / 100}`;
 
       if (seen.has(dedupeKey)) {
@@ -4555,6 +4466,7 @@ function createTopologyGates(tiles: PlayPatchTile[], settings: PrototypeSettings
         chapter,
         x,
         y,
+        width: home ? artwork.width : artwork.width * settings.globalScale * settings.chapterScale,
         revealIndex: edge.edgeIndex,
       };
     }));
@@ -4686,6 +4598,33 @@ function normalizePoint(point: { x: number; y: number }): { x: number; y: number
   };
 }
 
+function PlayAnchor({ chapter, scale, onOpen }: { chapter: ChapterId | null; scale: number; onOpen?: () => void }) {
+  const dot = (
+    <svg className={styles.dot} viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="7" />
+    </svg>
+  );
+  return (
+    <div className={styles.playAnchor} data-play-anchor style={{ transform: `scale(${scale})` }}>
+      {onOpen ? (
+        <button
+          type="button"
+          className={styles.nodeDotButton}
+          data-noise-chapter={chapter}
+          aria-label={`${chapter} node`}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen();
+          }}
+        >
+          {dot}
+        </button>
+      ) : dot}
+    </div>
+  );
+}
+
 function MapNode({
   node,
   current,
@@ -4699,7 +4638,6 @@ function MapNode({
   dimensionCanvasRef,
   onStartDimensionCamera,
   onChangeCamera,
-  onChapterNodeClick,
   showDots,
   settings,
   flickerTime,
@@ -4717,7 +4655,6 @@ function MapNode({
   dimensionCanvasRef: RefObject<HTMLCanvasElement | null>;
   onStartDimensionCamera: () => void;
   onChangeCamera: () => void;
-  onChapterNodeClick?: (node: ExplorationNode) => void;
   showDots: boolean;
   settings: PrototypeSettings;
   flickerTime: number;
@@ -4725,8 +4662,6 @@ function MapNode({
 }) {
   const mirrorOpacity = getMirrorOpacity(node.coord, settings, flickerTime);
   const showDimensionMirror = !previewOnly && activeMirrorChapterType === 'dimension';
-  const isChapterNode = Boolean(node.chapterType && node.chapterType !== 'home');
-  const canClickChapterNode = Boolean(onChapterNodeClick && isChapterNode);
 
   return (
     <section
@@ -4757,32 +4692,14 @@ function MapNode({
         />
       )}
       {showDots && !showDimensionMirror && (
-        canClickChapterNode ? (
-          <button
-            type="button"
-            className={`${styles.nodeDotButton}${node.chapterType === 'alphabet' ? ` ${styles.alphabetNodeButton}` : ''}`}
-            data-noise-chapter={node.chapterType}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              onChapterNodeClick?.(node);
-            }}
-            aria-label={`${node.chapterType} node`}
-          >
-            <svg className={styles.dot} viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r={current ? 7 : 6.5} />
-            </svg>
-          </button>
-        ) : (
-          <svg
-            className={styles.dot}
-            data-noise-chapter={node.chapterType ?? undefined}
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-          >
-            <circle cx="8" cy="8" r={current ? 7 : 6.5} />
-          </svg>
-        )
+        <svg
+          className={styles.dot}
+          data-noise-chapter={node.chapterType ?? undefined}
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="6.5" />
+        </svg>
       )}
     </section>
   );
@@ -6269,7 +6186,7 @@ function NoclippingExperience({
 
 function PlayHint({ blocked, pausedRoll }: { blocked: boolean; pausedRoll: boolean }) {
   return (
-    <div className={`${styles.modeHint}${pausedRoll ? ` ${styles.introBreathingHint}` : ''}${blocked ? ` ${styles.blockedHint}` : ''}`}>
+    <div className={`${styles.modeHint}${blocked ? ` ${styles.blockedHint}` : ` ${styles.playHint}`}${pausedRoll ? ` ${styles.introBreathingHint}` : ''}`}>
       {pausedRoll ? (
         <>
           <span className={styles.chromeChinese}>点击任意处掷骰子</span>
@@ -6331,10 +6248,10 @@ function ChapterGate({
   chapter,
   x,
   y,
+  width,
   explored,
   active,
   onClick,
-  settings,
   revealing,
   previewOpacity,
   sequenceIndex,
@@ -6343,20 +6260,20 @@ function ChapterGate({
   chapter: ChapterConfig;
   x: number;
   y: number;
+  width: number;
   explored: boolean;
   active: boolean;
   onClick?: () => void;
-  settings: PrototypeSettings;
   revealing: boolean;
   previewOpacity: number;
   sequenceIndex: number;
 }) {
-  const width = CHAPTER_VISUAL_WIDTH[chapter.id] * NODE_LAYOUT.titleScale * settings.globalScale * settings.chapterScale * CHAPTER_GATE_SCALE;
   const height = width * getImageAspect(chapter.id);
 
   return (
     <button
       type="button"
+      data-play-gate={chapter.id}
       className={`${styles.chapterGate}${active ? ` ${styles.activeGate}` : ''}${explored ? ` ${styles.exploredGate}` : ''}${revealing ? ` ${styles.revealingGate}` : ''}`}
       style={{
         '--gate-x': `${x}px`,
@@ -6695,23 +6612,8 @@ function clampScale(value: number, settings: PrototypeSettings): number {
   return Math.max(settings.minZoom, Math.min(settings.maxZoom, value));
 }
 
-function getCustomCursorSize(displayScale: number, settings: PrototypeSettings): number {
-  const zoomProgress = settings.maxZoom > settings.minZoom
-    ? (displayScale - settings.minZoom) / (settings.maxZoom - settings.minZoom)
-    : 1;
-  const clampedProgress = Math.max(0, Math.min(1, zoomProgress));
-  const baseSize = settings.cursorMinSize +
-    (settings.cursorMaxSize - settings.cursorMinSize) * clampedProgress;
-  return Math.max(settings.cursorMinSize, Math.min(settings.cursorMaxSize, baseSize * settings.cursorSizeScale));
-}
-
 function getViewportFitScale(viewport: { width: number; height: number }): number {
-  const fit = Math.min(
-    viewport.width / MAP_DESIGN_VIEWPORT.width,
-    viewport.height / MAP_DESIGN_VIEWPORT.height,
-  );
-
-  return Math.max(MIN_VIEWPORT_FIT_SCALE, Math.min(1, fit));
+  return MAP_REFERENCE_SCALE * getIntroViewportScale(viewport);
 }
 
 function getCameraFocusPoint(

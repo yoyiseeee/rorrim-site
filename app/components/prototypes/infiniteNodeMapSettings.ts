@@ -109,11 +109,6 @@ export type PrototypeSettings = {
   pauseBlur: number;
   d12Scale: number;
   d12LineWidth: number;
-  hideSystemCursor: boolean;
-  cursorMinSize: number;
-  cursorMaxSize: number;
-  cursorSizeScale: number;
-  cursorEase: number;
   noclipNormalFallSpeed: number;
   noclipHoverFallSpeed: number;
   noclipHoverEaseTime: number;
@@ -136,8 +131,6 @@ export type PrototypeSettings = {
 
 export const SETTINGS_STORAGE_KEY = 'mirror-site:infinite-node-map:settings:v2';
 
-const LEGACY_CURSOR_MAX_SIZE = 420;
-const GRID_CURSOR_MAX_SIZE = 1050;
 
 export const DEFAULT_PROTOTYPE_SETTINGS: PrototypeSettings = {
   nodeSpacingX: 1440,
@@ -250,11 +243,6 @@ export const DEFAULT_PROTOTYPE_SETTINGS: PrototypeSettings = {
   pauseBlur: 4,
   d12Scale: 1,
   d12LineWidth: 1,
-  hideSystemCursor: true,
-  cursorMinSize: 28,
-  cursorMaxSize: GRID_CURSOR_MAX_SIZE,
-  cursorSizeScale: 1,
-  cursorEase: 0.15,
   noclipNormalFallSpeed: 40,
   noclipHoverFallSpeed: 10,
   noclipHoverEaseTime: 1.1,
@@ -386,11 +374,6 @@ export const SETTING_RANGES: Record<keyof PrototypeSettings, { min: number; max:
   pauseBlur: { min: 0, max: 12, step: 0.25 },
   d12Scale: { min: 0.45, max: 2.2, step: 0.01 },
   d12LineWidth: { min: 0.25, max: 4, step: 0.05 },
-  hideSystemCursor: null,
-  cursorMinSize: { min: 16, max: 96, step: 1 },
-  cursorMaxSize: { min: 80, max: 1600, step: 1 },
-  cursorSizeScale: { min: 0.2, max: 3, step: 0.01 },
-  cursorEase: { min: 0.02, max: 0.5, step: 0.01 },
   noclipNormalFallSpeed: { min: 0, max: 240, step: 1 },
   noclipHoverFallSpeed: { min: 0, max: 160, step: 1 },
   noclipHoverEaseTime: { min: 0.05, max: 6, step: 0.05 },
@@ -416,24 +399,15 @@ export function readStoredSettings(raw: string | null): PrototypeSettings {
 
   try {
     const parsed = JSON.parse(raw) as Partial<PrototypeSettings>;
-    const legacy = parsed as Partial<PrototypeSettings> & { hideCursor?: boolean };
     const migrated = {
       ...DEFAULT_PROTOTYPE_SETTINGS,
       ...parsed,
-      hideSystemCursor: typeof legacy.hideSystemCursor === 'boolean'
-        ? legacy.hideSystemCursor
-        : legacy.hideCursor ?? DEFAULT_PROTOTYPE_SETTINGS.hideSystemCursor,
     };
-    if (legacy.chapterTopRightOffsetX === 760 && legacy.chapterTopLeftOffsetX === -760) {
+    if (parsed.chapterTopRightOffsetX === 760 && parsed.chapterTopLeftOffsetX === -760) {
       migrated.chapterTopRightOffsetX = 0;
       migrated.chapterTopLeftOffsetX = 0;
     }
-    if (legacy.cursorMaxSize === LEGACY_CURSOR_MAX_SIZE) {
-      migrated.cursorMaxSize = DEFAULT_PROTOTYPE_SETTINGS.cursorMaxSize;
-    }
-    return normalizeSettings({
-      ...migrated,
-    });
+    return normalizeSettings(migrated);
   } catch {
     return DEFAULT_PROTOTYPE_SETTINGS;
   }
@@ -474,9 +448,6 @@ export function normalizeSettings(settings: PrototypeSettings): PrototypeSetting
   }
   if (normalized.minZoom > normalized.maxZoom) {
     normalized.minZoom = normalized.maxZoom;
-  }
-  if (normalized.cursorMinSize > normalized.cursorMaxSize) {
-    normalized.cursorMinSize = normalized.cursorMaxSize;
   }
   if (normalized.noclipImageMinScale > normalized.noclipImageMaxScale) {
     normalized.noclipImageMinScale = normalized.noclipImageMaxScale;

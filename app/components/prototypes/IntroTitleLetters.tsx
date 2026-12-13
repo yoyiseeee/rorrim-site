@@ -143,12 +143,10 @@ export function useIntroTitleLetters({
   sceneRef,
   layouts,
   pointer,
-  isPresent,
 }: {
   sceneRef: RefObject<HTMLElement | null>;
   layouts: IntroLetterLayout[];
   pointer: MotionValue<LetterPoint | null>;
-  isPresent: boolean;
 }) {
   const [phase, setPhase] = useState<LetterPhase>('assembled');
   const phaseRef = useRef<LetterPhase>('assembled');
@@ -205,25 +203,19 @@ export function useIntroTitleLetters({
 
   useMotionValueEvent(pointer, 'change', (next) => {
     const run = runRef.current;
-    if (!next || !run || !isPresent || phaseRef.current !== 'scattered') return;
+    if (!next || !run || phaseRef.current !== 'scattered') return;
     if (Math.hypot(next.x - run.pointer.x, next.y - run.pointer.y) < 0.45) return;
     run.pointer = next;
     run.inputAt = performance.now();
     wakeSimulation();
   });
 
-  useEffect(() => {
-    if (!isPresent) {
-      stopSimulation();
-      returningAnimation.current?.stop();
-    }
-    return () => {
-      stopSimulation();
-      returningAnimation.current?.stop();
-    };
-  }, [isPresent, stopSimulation]);
+  useEffect(() => () => {
+    stopSimulation();
+    returningAnimation.current?.stop();
+  }, [stopSimulation]);
 
-  const reassemble = () => {
+  const reassemble = useCallback(() => {
     const run = runRef.current;
     if (phaseRef.current !== 'scattered' || !run) return;
 
@@ -266,7 +258,7 @@ export function useIntroTitleLetters({
         setPhase('assembled');
       },
     });
-  };
+  }, [stopSimulation]);
 
   const toggle = (target: LetterPoint) => {
     if (phaseRef.current === 'scattered') {
@@ -275,7 +267,7 @@ export function useIntroTitleLetters({
     }
 
     const scene = sceneRef.current;
-    if (!scene || !isPresent) return false;
+    if (!scene) return false;
     returningAnimation.current?.stop();
     returningAnimation.current = null;
     const existing = runRef.current;

@@ -5,7 +5,7 @@ import type { MutableRefObject } from 'react';
 import * as THREE from 'three';
 import styles from './InfiniteNodeMapPrototype.module.css';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
-import { DODECAHEDRON_EDGE_CHAPTERS, DODECAHEDRON_FACES } from './dodecahedronTopology';
+import { D12_ROLL_DURATION_MS, DODECAHEDRON_EDGE_CHAPTERS, DODECAHEDRON_FACES } from './dodecahedronTopology';
 import { CHAPTERS } from './infiniteNodeMapModel';
 import type { ChapterConfig, ChapterId, NodeDirection } from './infiniteNodeMapModel';
 import { assetPath } from '../../utils/assetPath';
@@ -19,8 +19,6 @@ const D12_RENDER_SIZE = {
   width: 380,
   height: 280,
 };
-
-export const D12_ROLL_DURATION_MS = 4200;
 
 const MODEL_RADIUS = 1.14;
 const TEXTURE_SIZE = 2048;
@@ -71,12 +69,6 @@ type EdgeSlot = {
   sourceSideSign: 1 | -1;
   clipPoints: TexturePoint[];
 };
-
-export function preloadDodecahedronImages(srcs: string[]) {
-  srcs.forEach((src) => {
-    loadImage(assetPath(src));
-  });
-}
 
 export default function DodecahedronNavigator({
   currentFaceIndex,

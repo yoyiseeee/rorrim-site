@@ -103,43 +103,14 @@
   --top-hud-offset-y: 0px;
 }
 
-.hideCursor,
-.hideCursor:active {
-  cursor: none;
-}
-
-.hideCursor * {
-  cursor: none;
+.viewport[data-play-viewport] {
+  overflow: clip;
 }
 
 .paused,
 .paused *,
 .paused:active {
   cursor: auto;
-}
-
-.controlsVisible,
-.controlsVisible *,
-.controlsVisible:active {
-  cursor: auto;
-}
-
-.customCursor {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 80;
-  width: var(--custom-cursor-size);
-  height: var(--custom-cursor-size);
-  pointer-events: none;
-  transform: translate3d(var(--custom-cursor-x), var(--custom-cursor-y), 0);
-  transform-origin: 0 0;
-  will-change: transform, width, height;
-  background-image: url("/cursors/macos-arrow.png");
-  background-repeat: no-repeat;
-  background-position: 0 0;
-  background-size: contain;
-  image-rendering: auto;
 }
 
 .paused .pentagonPatchFace,
@@ -159,6 +130,14 @@
   transform-origin: 0 0;
   will-change: transform;
   transition: filter 180ms ease;
+}
+
+.mapBackdrop {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  pointer-events: none;
+  transform-origin: top left;
 }
 
 .pentagonPatch {
@@ -314,6 +293,32 @@
 
 .snappedNode .dot {
   fill: #fe3b1f;
+}
+
+.playAnchor {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 5;
+  width: 0;
+  height: 0;
+  mix-blend-mode: difference;
+  pointer-events: none;
+}
+
+.playAnchor .dot {
+  fill: #fff;
+  filter: none;
+  opacity: 1;
+}
+
+.playAnchor .nodeDotButton {
+  pointer-events: auto;
+}
+
+.playAnchor .nodeDotButton:hover {
+  opacity: 1;
+  transform: translate(-50%, -50%);
 }
 
 .introMirror {
@@ -941,6 +946,11 @@
   transform: translate(calc(-50% + var(--mode-hint-offset-x)), 0);
 }
 
+.playHint {
+  color: #fff;
+  mix-blend-mode: difference;
+}
+
 .blockedHint {
   color: #f00;
   animation: blockedHintFlash 920ms steps(1, end) both;
@@ -1092,6 +1102,12 @@
   pointer-events: auto;
   z-index: 3;
   transition: opacity 360ms ease;
+  mix-blend-mode: difference;
+  cursor: pointer;
+}
+
+.chapterGate .chapterImage {
+  filter: brightness(0) invert(1);
 }
 
 .revealingGate {
@@ -2215,21 +2231,6 @@
   font: inherit;
   line-height: 1.45;
   padding: 5px 6px;
-}
-
-.viewport.hideCursor:not(.controlsVisible),
-.viewport.hideCursor:not(.controlsVisible) *,
-.viewport.hideCursor.controlsVisible,
-.viewport.hideCursor.controlsVisible *,
-.viewport.hideCursor.controlsVisible:active {
-  cursor: none !important;
-}
-
-.viewport.hideCursor .cameraSelectionOverlay,
-.viewport.hideCursor .cameraSelectionOverlay *,
-.viewport.hideCursor .cameraSwitchPrompt,
-.viewport.hideCursor .cameraSwitchPrompt * {
-  cursor: auto !important;
 }
 
 /* ── Typography Engine panel — additive only, does not touch existing classes ── */

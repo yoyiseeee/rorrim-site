@@ -38,8 +38,6 @@ export default function TypographyEnginePanel({
   onImportText,
   onCopy,
   onClose,
-  onPanelPointerEnter,
-  onPanelPointerLeave,
 }: {
   preset: TypographyPreset;
   dirty: boolean;
@@ -51,8 +49,6 @@ export default function TypographyEnginePanel({
   onImportText: (text: string) => void;
   onCopy: () => void;
   onClose: () => void;
-  onPanelPointerEnter?: () => void;
-  onPanelPointerLeave?: () => void;
 }) {
   const [panelPosition, setPanelPosition] = useState(DEFAULT_PANEL_POSITION);
   const dragRef = useRef<PanelDrag | null>(null);
@@ -116,8 +112,6 @@ export default function TypographyEnginePanel({
       className={styles.devPanel}
       data-dev-panel="true"
       style={{ transform: `translate3d(${panelPosition.x}px, ${panelPosition.y}px, 0)` }}
-      onPointerEnter={onPanelPointerEnter}
-      onPointerLeave={onPanelPointerLeave}
       onPointerDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >

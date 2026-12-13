@@ -124,13 +124,6 @@ const GROUPS: { title: string; fields: Field[]; open?: boolean }[] = [
   { title: '惯性', fields: ['inertiaEnabled', 'inertiaFriction', 'inertiaVelocityScale'] },
   { title: '缩放', fields: ['minZoom', 'maxZoom', 'zoomSensitivity'] },
   { title: 'D12导航', fields: ['d12Scale', 'd12LineWidth'] },
-  { title: '光标', fields: [
-    'hideSystemCursor',
-    'cursorMinSize',
-    'cursorMaxSize',
-    'cursorSizeScale',
-    'cursorEase',
-  ] },
   { title: 'Noclipping', fields: [
     'noclipNormalFallSpeed',
     'noclipHoverFallSpeed',
@@ -265,11 +258,6 @@ const FIELD_LABELS: Record<Field, string> = {
   pauseBlur: '暂停模糊',
   d12Scale: 'D12大小',
   d12LineWidth: 'D12线宽',
-  hideSystemCursor: '隐藏系统',
-  cursorMinSize: '最小尺寸',
-  cursorMaxSize: '最大尺寸',
-  cursorSizeScale: '尺寸比例',
-  cursorEase: '光标缓动',
   noclipNormalFallSpeed: '正常下坠速度',
   noclipHoverFallSpeed: '滞空下坠速度',
   noclipHoverEaseTime: '滞空缓动时间',
@@ -300,8 +288,6 @@ export default function InfiniteNodeMapDevPanel({
   onResetExploration,
   onReset,
   onOpenTypography,
-  onPanelPointerEnter,
-  onPanelPointerLeave,
 }: {
   settings: PrototypeSettings;
   showDots: boolean;
@@ -312,8 +298,6 @@ export default function InfiniteNodeMapDevPanel({
   onResetExploration: () => void;
   onReset: () => void;
   onOpenTypography?: () => void;
-  onPanelPointerEnter?: () => void;
-  onPanelPointerLeave?: () => void;
 }) {
   const [panelPosition, setPanelPosition] = useState({ x: 18, y: 18 });
   const dragRef = useRef<PanelDrag | null>(null);
@@ -334,8 +318,6 @@ export default function InfiniteNodeMapDevPanel({
       style={{
         transform: `translate3d(${panelPosition.x}px, ${panelPosition.y}px, 0)`,
       }}
-      onPointerEnter={onPanelPointerEnter}
-      onPointerLeave={onPanelPointerLeave}
       onPointerDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >

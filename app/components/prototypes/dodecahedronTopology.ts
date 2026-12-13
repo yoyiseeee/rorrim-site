@@ -1,5 +1,7 @@
 import type { ChapterId } from './infiniteNodeMapModel';
 
+export const D12_ROLL_DURATION_MS = 4200;
+
 export type DodecahedronFace = {
   faceIndex: number;
   normal: [number, number, number];
