@@ -7,10 +7,10 @@
 }
 
 .nearby {
-  z-index: 1;
-  fill: #282827;
+  z-index: 2;
+  fill: #fff;
+  mix-blend-mode: difference;
   pointer-events: none;
-  animation: reveal 520ms ease both;
 }
 
 .field {
@@ -46,13 +46,6 @@
 
 .portal:disabled {
   pointer-events: none;
-}
-
-.centerDot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #000;
 }
 
 .portalLabel {
@@ -131,6 +124,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nearby,
   .entrance { animation: none; }
 }

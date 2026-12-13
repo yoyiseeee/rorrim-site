@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import FirstPersonScene from './FirstPersonScene';
 import IntroScene from './IntroScene';
 import { getDodecahedronMapCell, parseRabbitHoleAddress } from './dodecahedronMapModel';
+import { PX_PER_MM } from './infiniteNodeMapModel';
 import { readStoredSettings, SETTINGS_STORAGE_KEY } from './infiniteNodeMapSettings';
+import { RABBIT_HOLE_DIAMETER_SCALE } from './introArtworkLayout';
 import { createMapStyle } from './mapSettingsStyle';
 import { generateTypographyCSS, readStoredTypographyPreset, TYPOGRAPHY_RUNTIME_STYLE_ID, TYPOGRAPHY_STORAGE_KEY } from './typographyEngineState';
 import { useIntroPan, type IntroCamera } from './useIntroPan';
@@ -72,7 +74,16 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
           onEnterPlay={setIntroCamera}
         />
       )}
-      {camera && <FirstPersonScene camera={camera} viewport={viewport} initialCell={initialCell} showMarker={skipIntro} modelScale={settings.d12Scale} />}
+      {camera && (
+        <FirstPersonScene
+          camera={camera}
+          viewport={viewport}
+          initialCell={initialCell}
+          standalone={skipIntro}
+          dotDiameter={settings.nodeDotSizeMM * PX_PER_MM * RABBIT_HOLE_DIAMETER_SCALE}
+          modelScale={settings.d12Scale}
+        />
+      )}
     </main>
   );
 }

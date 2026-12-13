@@ -1,5 +1,5 @@
 import { DODECAHEDRON_EDGE_CHAPTERS, DODECAHEDRON_FACES } from './dodecahedronTopology';
-import type { ChapterId } from './infiniteNodeMapModel';
+import { RABBIT_HOLE_PENTAGON_RADIUS, type ChapterId } from './infiniteNodeMapModel';
 import { getEdge, getPentagonVertices, placeNeighborPentagon, type PentagonPoint } from './pentagonPatchTopology';
 
 type Vector = readonly [number, number, number];
@@ -11,8 +11,8 @@ type MapFace = {
   chapters: ChapterId[];
 };
 
-export const DODECAHEDRON_MAP_RADIUS = 180;
-const NET_GUTTER = 72;
+export const DODECAHEDRON_MAP_RADIUS = RABBIT_HOLE_PENTAGON_RADIUS;
+const NET_GUTTER = DODECAHEDRON_MAP_RADIUS * 0.4;
 const ROOT_FACE = 0;
 const OPPOSITE_FACE = 3;
 const FIRST_BRIDGE_FACE = 10;

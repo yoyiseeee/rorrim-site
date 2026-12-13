@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
 import {
+  DODECAHEDRON_MAP_RADIUS,
   DODECAHEDRON_MAP_TILE,
   DODECAHEDRON_NET,
   FIRST_PERSON_PATH,
@@ -19,6 +20,7 @@ type Viewport = { width: number; height: number };
 type Drag = { id: number; start: PentagonPoint; center: PentagonPoint; moved: boolean };
 
 const tile = DODECAHEDRON_MAP_TILE;
+const scaleBarUnits = Math.round(2 * DODECAHEDRON_MAP_RADIUS / 100) * 100;
 const edges = new Map<string, Edge>();
 const edgeKey = ({ start, end }: Edge) => [start, end].map(({ x, y }) => `${Math.round(x * 10000)},${Math.round(y * 10000)}`).sort().join('/');
 const creases = new Set(DODECAHEDRON_NET.foldLines.map(edgeKey));
@@ -194,7 +196,7 @@ function Overview() {
           </svg>
         )}
         <div className={styles.scale} aria-hidden="true">
-          <span style={{ width: 300 * scale }} />300 地图单位
+          <span style={{ width: scaleBarUnits * scale }} />{scaleBarUnits} 地图单位
         </div>
       </div>
 

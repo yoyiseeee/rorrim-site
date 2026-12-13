@@ -7,7 +7,6 @@ import {
   useMotionValueEvent,
   useReducedMotion,
   useSpring,
-  useTransform,
   type MotionValue,
   type Variants,
 } from 'framer-motion';
@@ -29,13 +28,12 @@ import { useIntroPan, type IntroCamera } from './useIntroPan';
 import { useIntroTilt } from './useIntroTilt';
 import {
   getIntroViewportScale,
-  INTRO_ARTWORK_ORIGIN,
   INTRO_DESIGN_VIEWPORT,
   INTRO_PENTAGON,
   INTRO_RABBIT_HOLE,
   INTRO_STAGE_CENTER as STAGE_CENTER,
   INTRO_TITLES,
-  MAP_REFERENCE_SCALE,
+  RABBIT_HOLE_DIAMETER_SCALE,
 } from './introArtworkLayout';
 import type { ChapterConfig, ChapterId } from './infiniteNodeMapModel';
 import type { PrototypeSettings } from './infiniteNodeMapSettings';
@@ -148,8 +146,6 @@ export default function IntroScene({
   const restingRef = useRef(false);
   const pointerOnArtwork = useMotionValue<Point | null>(null);
   const { x: panX, y: panY, backdropX, backdropY, move: panTo, stop: stopPan } = useIntroPan();
-  const markerX = useTransform(panX, (x) => STAGE_CENTER.x - x);
-  const markerY = useTransform(panY, (y) => STAGE_CENTER.y - y);
   const [imagesReady, setImagesReady] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
   const [explanation, setExplanation] = useState<IntroExplanation | null>(null);
@@ -163,7 +159,7 @@ export default function IntroScene({
   const artworkBottom = showChapters
     ? Math.max(...INTRO_TITLES.map(({ center, width, height }) => center.y + Math.hypot(width, height) / 2))
     : settings.showPentagonGuide
-      ? INTRO_ARTWORK_ORIGIN.y + INTRO_PENTAGON.radius
+      ? INTRO_RABBIT_HOLE.y + INTRO_PENTAGON.radius
       : 0;
   const artworkHeight = Math.max(INTRO_DESIGN_VIEWPORT.height, Math.ceil(artworkBottom + INTRO_BOTTOM_INSET));
 
@@ -323,7 +319,7 @@ export default function IntroScene({
     scroller.scrollTo({ top: 0, behavior: 'instant' });
     let frame = 0;
     panTo(NO_PAN, ENTER_PLAY_RESET_SECONDS, () => {
-      panTo({ x: 0, y: STAGE_CENTER.y - INTRO_RABBIT_HOLE.y }, ENTER_PLAY_CENTER_SECONDS, () => {
+      panTo({ x: STAGE_CENTER.x - INTRO_RABBIT_HOLE.x, y: STAGE_CENTER.y - INTRO_RABBIT_HOLE.y }, ENTER_PLAY_CENTER_SECONDS, () => {
         frame = window.requestAnimationFrame(() => {
           frame = window.requestAnimationFrame(() => onEnterPlay({ x: panX, y: panY, backdropX, backdropY, move: panTo, stop: stopPan }));
         });
@@ -577,7 +573,7 @@ export default function IntroScene({
     '--intro-stage-width': `${INTRO_DESIGN_VIEWPORT.width}px`,
     '--intro-stage-height': `${INTRO_DESIGN_VIEWPORT.height}px`,
     '--intro-reading-inset': `${INTRO_READING_INSET}px`,
-    '--intro-dot-size': `calc(var(--dot-size) * ${MAP_REFERENCE_SCALE})`,
+    '--intro-dot-size': `calc(var(--dot-size) * ${RABBIT_HOLE_DIAMETER_SCALE})`,
   } as CSSProperties;
 
   return (
@@ -616,11 +612,11 @@ export default function IntroScene({
                   viewBox={`0 0 ${INTRO_DESIGN_VIEWPORT.width} ${artworkHeight}`}
                   aria-hidden="true"
                 >
-                  <polygon points={INTRO_PENTAGON.vertices.map(({ x, y }) => `${INTRO_ARTWORK_ORIGIN.x + x},${INTRO_ARTWORK_ORIGIN.y + y}`).join(' ')} />
+                  <polygon points={INTRO_PENTAGON.vertices.map(({ x, y }) => `${INTRO_RABBIT_HOLE.x + x},${INTRO_RABBIT_HOLE.y + y}`).join(' ')} />
                 </svg>
               )}
 
-              {showDots && (
+              {showDots && !playActive && (
                 <>
                   <motion.img
                     className={styles.introRabbitMirror}
@@ -637,11 +633,10 @@ export default function IntroScene({
                     type="button"
                     className={styles.introOrigin}
                     data-intro-rabbit-hole
-                    data-d12-center-marker={playActive || undefined}
-                    aria-label={playActive ? 'Current map position' : 'Rabbit hole mirror'}
+                    aria-label="Rabbit hole mirror"
                     aria-pressed={mirrorOpen}
                     disabled={starting}
-                    style={{ left: playActive ? markerX : INTRO_RABBIT_HOLE.x, top: playActive ? markerY : INTRO_RABBIT_HOLE.y }}
+                    style={{ left: INTRO_RABBIT_HOLE.x, top: INTRO_RABBIT_HOLE.y }}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ duration: TITLE_FADE, ease: 'easeOut' }}

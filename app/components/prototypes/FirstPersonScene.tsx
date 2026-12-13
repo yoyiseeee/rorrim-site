@@ -1,8 +1,8 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { motion, useTransform } from 'framer-motion';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { motion, useMotionValueEvent, useTransform } from 'framer-motion';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { assetPath } from '../../utils/assetPath';
 import { ChapterImage } from './ChapterImage';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
@@ -12,6 +12,7 @@ import {
   DODECAHEDRON_NET,
   findDodecahedronRollDestination,
   findNearestDodecahedronCell,
+  getDodecahedronMapCell,
   rollDodecahedron,
   type DodecahedronMapCell,
 } from './dodecahedronMapModel';
@@ -23,7 +24,6 @@ import mapStyles from './InfiniteNodeMapPrototype.module.css';
 import styles from './FirstPersonScene.module.css';
 
 const DodecahedronNavigator = dynamic(() => import('./DodecahedronNavigator'), { ssr: false });
-const PLAYER_DISTANCE_SCALE = 1.6;
 const SNAP_SECONDS = 0.36;
 const ROLL_SECONDS = 0.62;
 const DRAG_THRESHOLD = 3;
@@ -34,18 +34,18 @@ const DIRECTIONS = new Map<string, PentagonPoint>([
 
 type Viewport = { width: number; height: number };
 type Drag = { id: number; pointer: PentagonPoint; start: PentagonPoint; moved: boolean };
-const wrap = (value: number, period: number) => ((value % period) + period) % period;
 
-export default function FirstPersonScene({ camera, viewport, initialCell, showMarker, modelScale }: {
+export default function FirstPersonScene({ camera, viewport, initialCell, standalone, dotDiameter, modelScale }: {
   camera: IntroCamera;
   viewport: Viewport;
   initialCell: DodecahedronMapCell;
-  showMarker: boolean;
+  standalone: boolean;
+  dotDiameter: number;
   modelScale: number;
 }) {
   const [home] = useState(() => ({
-    x: camera.x.get() + initialCell.x * PLAYER_DISTANCE_SCALE,
-    y: camera.y.get() + initialCell.y * PLAYER_DISTANCE_SCALE,
+    x: camera.x.get() + initialCell.x,
+    y: camera.y.get() + initialCell.y,
   }));
   const [current, setCurrent] = useState(initialCell);
   const [destination, setDestination] = useState<DodecahedronMapCell | null>(null);
@@ -60,20 +60,20 @@ export default function FirstPersonScene({ camera, viewport, initialCell, showMa
   const sceneScale = Math.max(0.001, getIntroViewportScale(viewport));
 
   useEffect(() => {
-    if (!showMarker) return;
+    if (!standalone) return;
     const url = new URL(window.location.href);
     if (url.searchParams.get('hole') === current.address) return;
     url.searchParams.set('hole', current.address);
     window.history.replaceState(window.history.state, '', url);
-  }, [current.address, showMarker]);
+  }, [current.address, standalone]);
 
   function position() {
-    return { x: (home.x - camera.x.get()) / PLAYER_DISTANCE_SCALE, y: (home.y - camera.y.get()) / PLAYER_DISTANCE_SCALE };
+    return { x: home.x - camera.x.get(), y: home.y - camera.y.get() };
   }
 
   function arrive(next: DodecahedronMapCell, duration: number) {
     setDestination(next);
-    camera.move({ x: home.x - next.x * PLAYER_DISTANCE_SCALE, y: home.y - next.y * PLAYER_DISTANCE_SCALE }, duration, () => {
+    camera.move({ x: home.x - next.x, y: home.y - next.y }, duration, () => {
       rolling.current = false;
       setCurrent(next);
       setDestination(null);
@@ -101,8 +101,8 @@ export default function FirstPersonScene({ camera, viewport, initialCell, showMa
       setDestination(null);
       setDragging(true);
     }
-    camera.x.set(home.x - gesture.start.x * PLAYER_DISTANCE_SCALE + dx / sceneScale);
-    camera.y.set(home.y - gesture.start.y * PLAYER_DISTANCE_SCALE + dy / sceneScale);
+    camera.x.set(home.x - gesture.start.x + dx / sceneScale);
+    camera.y.set(home.y - gesture.start.y + dy / sceneScale);
   }
 
   function release(event: PointerEvent<HTMLDivElement>) {
@@ -137,7 +137,7 @@ export default function FirstPersonScene({ camera, viewport, initialCell, showMa
 
   return (
     <>
-      <NearbyHoles camera={camera} home={home} viewport={viewport} sceneScale={sceneScale} />
+      <NearbyHoles camera={camera} home={home} viewport={viewport} scale={sceneScale} dotDiameter={dotDiameter} />
       <div
         className={styles.field}
         data-first-person
@@ -172,7 +172,6 @@ export default function FirstPersonScene({ camera, viewport, initialCell, showMa
             setChapterEntrance(current.chapter);
           }}
         >
-          {showMarker && <span aria-hidden="true" className={styles.centerDot} data-d12-center-marker />}
           <span aria-hidden="true" className={styles.portalLabel}>{d12ChapterNumberAssets[current.chapter].label}</span>
         </button>
       </div>
@@ -198,31 +197,49 @@ export default function FirstPersonScene({ camera, viewport, initialCell, showMa
   );
 }
 
-function NearbyHoles({ camera, home, viewport, sceneScale }: {
+function NearbyHoles({ camera, home, viewport, scale, dotDiameter }: {
   camera: IntroCamera;
   home: PentagonPoint;
   viewport: Viewport;
-  sceneScale: number;
+  scale: number;
+  dotDiameter: number;
 }) {
-  const id = useId();
   const tile = DODECAHEDRON_MAP_TILE;
-  const scale = sceneScale * PLAYER_DISTANCE_SCALE;
-  const width = tile.width * scale;
-  const height = tile.height * scale;
-  const phaseX = useTransform(camera.x, (x) => wrap(viewport.width / 2 + (x - home.x) * sceneScale + tile.left * scale, width));
-  const phaseY = useTransform(camera.y, (y) => wrap(viewport.height / 2 + (y - home.y) * sceneScale + tile.top * scale, height));
+  function cameraTile() {
+    return {
+      column: Math.floor((home.x - camera.x.get() - tile.left) / tile.width),
+      row: Math.floor((home.y - camera.y.get() - tile.top) / tile.height),
+    };
+  }
+  const [anchor, setAnchor] = useState(cameraTile);
+
+  function updateAnchor() {
+    const next = cameraTile();
+    if (next.column !== anchor.column || next.row !== anchor.row) setAnchor(next);
+  }
+
+  useMotionValueEvent(camera.x, 'change', updateAnchor);
+  useMotionValueEvent(camera.y, 'change', updateAnchor);
+  const originX = anchor.column * tile.width;
+  const originY = anchor.row * tile.height;
+  const x = useTransform(camera.x, (panX) => viewport.width / 2 + (panX - home.x + originX) * scale);
+  const y = useTransform(camera.y, (panY) => viewport.height / 2 + (panY - home.y + originY) * scale);
+  const columns = Math.ceil(viewport.width / (2 * scale * tile.width));
+  const rows = Math.ceil(viewport.height / (2 * scale * tile.height));
+  const holes: DodecahedronMapCell[] = [];
+  for (let row = anchor.row - rows; row <= anchor.row + rows; row++) {
+    for (let column = anchor.column - columns; column <= anchor.column + columns; column++) {
+      for (const face of DODECAHEDRON_NET.faces) holes.push(getDodecahedronMapCell(face.faceIndex, column, row));
+    }
+  }
 
   return (
     <svg data-nearby-rabbit-holes className={styles.nearby} aria-hidden="true">
-      <defs>
-        <pattern id={id} width={width} height={height} patternUnits="userSpaceOnUse">
-          {DODECAHEDRON_NET.faces.map(({ faceIndex, centerPoint }) => (
-            <circle key={faceIndex} cx={(centerPoint.x - tile.left) * scale} cy={(centerPoint.y - tile.top) * scale} r="3" />
-          ))}
-        </pattern>
-      </defs>
-      <motion.g style={{ x: phaseX, y: phaseY }}>
-        <rect x={-width} y={-height} width={viewport.width + width} height={viewport.height + height} fill={`url(#${id})`} />
+      <motion.g style={{ x, y }}>
+        {holes.map((hole) => (
+          <circle key={hole.address} data-world-hole={hole.address}
+            cx={(hole.x - originX) * scale} cy={(hole.y - originY) * scale} r={dotDiameter * scale / 2} />
+        ))}
       </motion.g>
     </svg>
   );

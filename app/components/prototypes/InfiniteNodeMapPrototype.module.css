@@ -643,8 +643,8 @@
 
 .introOrigin {
   position: absolute;
-  width: calc(var(--intro-dot-size) * 0.875);
-  height: calc(var(--intro-dot-size) * 0.875);
+  width: var(--intro-dot-size);
+  height: var(--intro-dot-size);
   padding: 0;
   border: 0;
   clip-path: circle(50%);

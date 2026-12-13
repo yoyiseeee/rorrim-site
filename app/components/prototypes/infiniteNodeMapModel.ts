@@ -74,6 +74,8 @@ export type PentagonUnit = {
 export const DOT_SIZE_MM = 4;
 export const PX_PER_MM = 96 / 25.4;
 export const DOT_SIZE_PX = DOT_SIZE_MM * PX_PER_MM;
+export const RABBIT_HOLE_LAYOUT_SCALE = 0.78 * 2.033;
+export const RABBIT_HOLE_PENTAGON_RADIUS = 570 * RABBIT_HOLE_LAYOUT_SCALE;
 
 const HOME_REFERENCE = {
   width: 1440,
