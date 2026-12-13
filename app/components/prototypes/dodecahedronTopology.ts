@@ -16,6 +16,13 @@ export const DODECAHEDRON_EDGE_CHAPTERS = [
   'noise',
 ] as const satisfies readonly ChapterId[];
 
+// Face numbers 1–12. A face keeps its chapter across every copy of the net.
+export const D12_FACE_CHAPTERS = [
+  'alphabet', 'noclipping', 'dimension', 'paradox', 'noise',
+  'alphabet', 'noclipping', 'dimension', 'paradox', 'noise',
+  'alphabet', 'noclipping',
+] as const satisfies readonly ChapterId[];
+
 export type DodecahedronEdgeIndex = 0 | 1 | 2 | 3 | 4;
 
 const PHI = (1 + Math.sqrt(5)) / 2;

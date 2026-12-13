@@ -1,4 +1,4 @@
-import { DODECAHEDRON_EDGE_CHAPTERS, DODECAHEDRON_FACES } from './dodecahedronTopology';
+import { D12_FACE_CHAPTERS, DODECAHEDRON_EDGE_CHAPTERS, DODECAHEDRON_FACES } from './dodecahedronTopology';
 import { RABBIT_HOLE_PENTAGON_RADIUS, type ChapterId } from './infiniteNodeMapModel';
 import { getEdge, getPentagonVertices, placeNeighborPentagon, type PentagonPoint } from './pentagonPatchTopology';
 
@@ -17,17 +17,13 @@ const ROOT_FACE = 0;
 const OPPOSITE_FACE = 3;
 const FIRST_BRIDGE_FACE = 10;
 const SECOND_BRIDGE_FACE = 11;
-const CHAPTERS_PER_FACE = DODECAHEDRON_EDGE_CHAPTERS.length;
-const ORIENTED_FACES = DODECAHEDRON_FACES.length * CHAPTERS_PER_FACE;
-const wrapChapter = (index: number) => ((index % CHAPTERS_PER_FACE) + CHAPTERS_PER_FACE) % CHAPTERS_PER_FACE;
-
 const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const normalize = (v: Vector): Vector => {
   const length = Math.hypot(...v);
   return [v[0] / length, v[1] / length, v[2] / length];
 };
 
-// Use the physical clockwise order of the five printed chapter edges on each 3D face.
+// Use the physical clockwise order of the five shared edges on each 3D face.
 const faceChapters = DODECAHEDRON_FACES.map(({ normal, neighbors }) => {
   const [x, y, z] = normalize(normal);
   const up = normalize([-x * y, 1 - y * y, -z * y]);
@@ -98,7 +94,7 @@ export function getDodecahedronMapCell(faceIndex: number, column = 0, row = 0): 
   const { centerPoint } = DODECAHEDRON_NET.faces[faceIndex];
   return {
     address: `${column},${row},${faceIndex + 1}`,
-    chapter: DODECAHEDRON_EDGE_CHAPTERS[wrapChapter(faceIndex + column + 2 * row)],
+    chapter: D12_FACE_CHAPTERS[faceIndex],
     faceIndex, column, row,
     x: column * DODECAHEDRON_MAP_TILE.width + centerPoint.x,
     y: row * DODECAHEDRON_MAP_TILE.height + centerPoint.y,
@@ -118,10 +114,8 @@ const distanceSquared = (cell: PentagonPoint, point: PentagonPoint) => (cell.x -
 export function findNearestDodecahedronCell(point: PentagonPoint) {
   let nearest = getDodecahedronMapCell(ROOT_FACE);
   let bestDistance = Infinity;
-  for (const { faceIndex, centerPoint } of DODECAHEDRON_NET.faces) {
-    const column = Math.round((point.x - centerPoint.x) / DODECAHEDRON_MAP_TILE.width);
-    const row = Math.round((point.y - centerPoint.y) / DODECAHEDRON_MAP_TILE.height);
-    const candidate = getDodecahedronMapCell(faceIndex, column, row);
+  for (const { faceIndex } of DODECAHEDRON_NET.faces) {
+    const candidate = findDodecahedronRollDestination(point, faceIndex);
     const distance = distanceSquared(candidate, point);
     if (distance < bestDistance) {
       bestDistance = distance;
@@ -131,41 +125,19 @@ export function findNearestDodecahedronCell(point: PentagonPoint) {
   return nearest;
 }
 
-export function findDodecahedronRollDestination(point: PentagonPoint, faceIndex: number, chapter: ChapterId) {
+export function findDodecahedronRollDestination(point: PentagonPoint, faceIndex: number) {
   const center = DODECAHEDRON_NET.faces[faceIndex].centerPoint;
-  const targetColumn = (point.x - center.x) / DODECAHEDRON_MAP_TILE.width;
-  const targetRow = (point.y - center.y) / DODECAHEDRON_MAP_TILE.height;
-  const chapterIndex = DODECAHEDRON_EDGE_CHAPTERS.indexOf(chapter);
-  let nearest = getDodecahedronMapCell(faceIndex, wrapChapter(chapterIndex - faceIndex));
-  let bestDistance = Infinity;
-
-  // For each possible row phase there is one column phase with the requested chapter.
-  for (let phase = 0; phase < CHAPTERS_PER_FACE; phase++) {
-    const row = phase + CHAPTERS_PER_FACE * Math.round((targetRow - phase) / CHAPTERS_PER_FACE);
-    const columnPhase = wrapChapter(chapterIndex - faceIndex - 2 * phase);
-    const column = columnPhase + CHAPTERS_PER_FACE * Math.round((targetColumn - columnPhase) / CHAPTERS_PER_FACE);
-    const candidate = getDodecahedronMapCell(faceIndex, column, row);
-    const distance = distanceSquared(candidate, point);
-    if (distance < bestDistance) {
-      nearest = candidate;
-      bestDistance = distance;
-    }
-  }
-  return nearest;
-}
-
-export function decodeDodecahedronRoll(outcome: number) {
-  return {
-    faceIndex: Math.floor(outcome / CHAPTERS_PER_FACE),
-    chapter: DODECAHEDRON_EDGE_CHAPTERS[outcome % CHAPTERS_PER_FACE],
-  };
+  const column = Math.round((point.x - center.x) / DODECAHEDRON_MAP_TILE.width);
+  const row = Math.round((point.y - center.y) / DODECAHEDRON_MAP_TILE.height);
+  return getDodecahedronMapCell(faceIndex, column, row);
 }
 
 export function rollDodecahedron() {
-  // Drop the incomplete remainder of the 32-bit range to keep all 60 outcomes equiprobable.
-  const limit = Math.floor(2 ** 32 / ORIENTED_FACES) * ORIENTED_FACES;
+  // Reject the four trailing 32-bit values so each face has exactly 1/12 probability.
+  const count = DODECAHEDRON_FACES.length;
+  const limit = Math.floor(2 ** 32 / count) * count;
   const sample = new Uint32Array(1);
   do crypto.getRandomValues(sample);
   while (sample[0] >= limit);
-  return decodeDodecahedronRoll(sample[0] % ORIENTED_FACES);
+  return sample[0] % count;
 }

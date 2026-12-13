@@ -1475,28 +1475,6 @@
   isolation: isolate;
 }
 
-.d12MapChrome {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  pointer-events: none;
-}
-
-.d12MapChrome .d12NavigatorInteractive {
-  pointer-events: auto;
-}
-
-.d12MapReadout {
-  position: absolute;
-  top: 163px;
-  right: 18px;
-  width: 190px;
-  color: #292927;
-  font-family: "AkzidenzGrotesk", "Helvetica Neue", Arial, sans-serif;
-  font-size: 12px;
-  text-align: center;
-}
-
 .alphabetOverlay {
   position: fixed;
   inset: 0;

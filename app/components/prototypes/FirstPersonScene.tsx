@@ -13,19 +13,17 @@ import {
   findDodecahedronRollDestination,
   findNearestDodecahedronCell,
   getDodecahedronMapCell,
-  rollDodecahedron,
   type DodecahedronMapCell,
 } from './dodecahedronMapModel';
-import { CHAPTERS, FIXED_CHAPTERS_BY_DIRECTION, type ChapterId } from './infiniteNodeMapModel';
+import { CHAPTERS, type ChapterId } from './infiniteNodeMapModel';
 import { getIntroViewportScale } from './introArtworkLayout';
 import type { PentagonPoint } from './pentagonPatchTopology';
 import type { IntroCamera } from './useIntroPan';
-import mapStyles from './InfiniteNodeMapPrototype.module.css';
 import styles from './FirstPersonScene.module.css';
 
-const DodecahedronNavigator = dynamic(() => import('./DodecahedronNavigator'), { ssr: false });
+const D12Throw = dynamic(() => import('./D12Throw'), { ssr: false });
 const SNAP_SECONDS = 0.36;
-const ROLL_SECONDS = 0.62;
+const RESULT_PAN_SECONDS = 0.62;
 const DRAG_THRESHOLD = 3;
 const DIRECTIONS = new Map<string, PentagonPoint>([
   ['ArrowUp', { x: 0, y: -1 }], ['ArrowDown', { x: 0, y: 1 }],
@@ -49,7 +47,8 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
   }));
   const [current, setCurrent] = useState(initialCell);
   const [destination, setDestination] = useState<DodecahedronMapCell | null>(null);
-  const [rollSignal, setRollSignal] = useState(0);
+  const [flying, setFlying] = useState(false);
+  const [showResult, setShowResult] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [chapterEntrance, setChapterEntrance] = useState<ChapterId | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -93,6 +92,7 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
     const dy = event.clientY - gesture.pointer.y;
     if (!gesture.moved) {
       if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      setShowResult(false);
       gesture.moved = true;
       movedSincePress.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -118,16 +118,25 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
     const direction = DIRECTIONS.get(event.key);
     if (!direction || drag.current || rolling.current) return;
     event.preventDefault();
+    setShowResult(false);
     const distance = 2 * DODECAHEDRON_MAP_RADIUS;
     arrive(findNearestDodecahedronCell({ x: activeCell.x + direction.x * distance, y: activeCell.y + direction.y * distance }), SNAP_SECONDS);
   }
 
-  function roll() {
-    if (rolling.current || drag.current || chapterEntrance) return;
-    const result = rollDodecahedron();
+  function startThrow() {
+    if (rolling.current || drag.current || destination || chapterEntrance) return false;
     rolling.current = true;
-    setRollSignal((value) => value + 1);
-    arrive(findDodecahedronRollDestination(position(), result.faceIndex, result.chapter), ROLL_SECONDS);
+    setShowResult(false);
+    setFlying(true);
+    return true;
+  }
+
+  function land(faceIndex: number) {
+    const next = findDodecahedronRollDestination(position(), faceIndex);
+    setFlying(false);
+    setShowResult(true);
+    if (next.address === current.address) rolling.current = false;
+    else arrive(next, RESULT_PAN_SECONDS);
   }
 
   function closeEntrance() {
@@ -143,13 +152,13 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
         data-first-person
         data-d12-map
         data-dragging={dragging || undefined}
-        data-d12-moving={Boolean(destination) || undefined}
+        data-d12-moving={flying || Boolean(destination) || undefined}
         data-rabbit-hole={current.address}
         data-chapter={current.chapter}
         role="region"
         aria-label="第一人称，拖动或使用方向键寻找兔子洞"
         tabIndex={0}
-        inert={Boolean(chapterEntrance)}
+        inert={Boolean(chapterEntrance) || flying}
         onPointerDown={beginDrag}
         onPointerMove={pan}
         onPointerUp={release}
@@ -165,7 +174,7 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
           className={styles.portal}
           type="button"
           data-rabbit-portal
-          disabled={dragging || Boolean(destination)}
+          disabled={dragging || flying || Boolean(destination)}
           aria-label={`进入${d12ChapterNumberAssets[current.chapter].label}章节入口`}
           onClick={(event) => {
             if ((event.detail > 0 && movedSincePress.current) || destination || dragging) return;
@@ -175,23 +184,17 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
           <span aria-hidden="true" className={styles.portalLabel}>{d12ChapterNumberAssets[current.chapter].label}</span>
         </button>
       </div>
-      <aside className={mapStyles.d12MapChrome} inert={Boolean(chapterEntrance)}>
-        <DodecahedronNavigator
-          currentFaceIndex={activeCell.faceIndex}
-          chaptersByDirection={FIXED_CHAPTERS_BY_DIRECTION}
-          modelScale={modelScale}
-          lineWidth={1}
-          visualMode="numbers"
-          interactive
-          rollSignal={rollSignal}
-          rollDuration={ROLL_SECONDS * 1000}
-          readoutChapter={activeCell.chapter}
-          onClick={roll}
-        />
-        <output className={mapStyles.d12MapReadout} aria-live="polite">
-          {rollSignal > 0 && !dragging ? d12ChapterNumberAssets[current.chapter].label : ''}
-        </output>
-      </aside>
+      <D12Throw
+        viewport={viewport}
+        modelScale={modelScale}
+        faceIndex={activeCell.faceIndex}
+        flying={flying}
+        blocked={dragging || Boolean(destination || chapterEntrance)}
+        showResult={showResult && !chapterEntrance}
+        onStart={startThrow}
+        onLand={land}
+        onOpen={() => setChapterEntrance(current.chapter)}
+      />
       {chapterEntrance && <ChapterEntrance chapter={chapterEntrance} onClose={closeEntrance} />}
     </>
   );

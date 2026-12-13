@@ -219,7 +219,7 @@ function Overview() {
             <li><span className={styles.creaseKey} />十二面体折边</li>
             <li><span className={styles.holeKey} />章节入口</li>
           </ul>
-          <p>每组包含 12 个面。区块坐标与面号共同确定一个黑点及其章节。</p>
+          <p>每个面被掷中的概率都是 1/12。相同面号在所有区块都对应同一章。</p>
         </div>
       </aside>
     </main>
