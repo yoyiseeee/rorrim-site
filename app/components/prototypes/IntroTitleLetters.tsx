@@ -223,48 +223,54 @@ export function useIntroTitleLetters({
     };
   }, [isPresent, stopSimulation]);
 
+  const reassemble = () => {
+    const run = runRef.current;
+    if (phaseRef.current !== 'scattered' || !run) return;
+
+    stopSimulation();
+    phaseRef.current = 'returning';
+    setPhase('returning');
+    const poses = run.letters.map(({ frame, homeX, homeY, lastX, lastY, lastAngle }) => ({
+      x: lastX,
+      y: lastY,
+      angle: lastAngle,
+      dx: frame.center.x + homeX - lastX,
+      dy: frame.center.y + homeY - lastY,
+      turn: shortestLetterTurn(lastAngle, 0),
+    }));
+    const frames = run.chapters.map(([{ frame }]) => ({ frame, angle: frame.angle, turn: shortestLetterTurn(frame.angle, 0) }));
+    returningAnimation.current = animate(0, 1, {
+      duration: REASSEMBLE_SECONDS,
+      ease: [0.24, 0.72, 0.28, 1],
+      onUpdate: (progress) => {
+        for (const { frame, angle, turn } of frames) {
+          frame.angle = angle + turn * progress;
+        }
+        run.letters.forEach((letter, index) => {
+          const start = poses[index];
+          letter.x = start.x + start.dx * progress;
+          letter.y = start.y + start.dy * progress;
+          letter.angle = start.angle + start.turn * progress;
+          letter.vx = 0;
+          letter.vy = 0;
+          letter.lastX = letter.x;
+          letter.lastY = letter.y;
+          letter.lastAngle = letter.angle;
+          placeLetter(letter);
+        });
+      },
+      onComplete: () => {
+        returningAnimation.current = null;
+        runRef.current = null;
+        phaseRef.current = 'assembled';
+        setPhase('assembled');
+      },
+    });
+  };
+
   const toggle = (target: LetterPoint) => {
-    const existing = runRef.current;
-    if (phaseRef.current === 'scattered' && existing) {
-      stopSimulation();
-      phaseRef.current = 'returning';
-      setPhase('returning');
-      const poses = existing.letters.map(({ frame, homeX, homeY, lastX, lastY, lastAngle }) => ({
-        x: lastX,
-        y: lastY,
-        angle: lastAngle,
-        dx: frame.center.x + homeX - lastX,
-        dy: frame.center.y + homeY - lastY,
-        turn: shortestLetterTurn(lastAngle, 0),
-      }));
-      const frames = existing.chapters.map(([{ frame }]) => ({ frame, angle: frame.angle, turn: shortestLetterTurn(frame.angle, 0) }));
-      returningAnimation.current = animate(0, 1, {
-        duration: REASSEMBLE_SECONDS,
-        ease: [0.24, 0.72, 0.28, 1],
-        onUpdate: (progress) => {
-          for (const { frame, angle, turn } of frames) {
-            frame.angle = angle + turn * progress;
-          }
-          existing.letters.forEach((letter, index) => {
-            const start = poses[index];
-            letter.x = start.x + start.dx * progress;
-            letter.y = start.y + start.dy * progress;
-            letter.angle = start.angle + start.turn * progress;
-            letter.vx = 0;
-            letter.vy = 0;
-            letter.lastX = letter.x;
-            letter.lastY = letter.y;
-            letter.lastAngle = letter.angle;
-            placeLetter(letter);
-          });
-        },
-        onComplete: () => {
-          returningAnimation.current = null;
-          runRef.current = null;
-          phaseRef.current = 'assembled';
-          setPhase('assembled');
-        },
-      });
+    if (phaseRef.current === 'scattered') {
+      reassemble();
       return false;
     }
 
@@ -272,6 +278,7 @@ export function useIntroTitleLetters({
     if (!scene || !isPresent) return false;
     returningAnimation.current?.stop();
     returningAnimation.current = null;
+    const existing = runRef.current;
     const chapters = existing?.chapters ?? collectChapterLetters(scene, layouts);
     const letters = existing?.letters ?? chapters.flat();
     if (!letters.length) return false;
@@ -290,5 +297,5 @@ export function useIntroTitleLetters({
     return true;
   };
 
-  return { phase, toggle };
+  return { phase, toggle, reassemble };
 }

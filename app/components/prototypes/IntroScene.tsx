@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent,
   type MouseEvent,
 } from 'react';
 import { assetPath } from '../../utils/assetPath';
@@ -50,7 +51,9 @@ const INTRO_MIRROR_WIDTH = 810;
 const INTRO_CHAPTER_HOTSPOT_SCALE = 0.84;
 const INTRO_CHAPTER_DWELL_MS = 460;
 const INTRO_DWELL_DRIFT = 16;
-const INTRO_READING_LEAVE_MS = 180;
+const INTRO_EXPLANATION_LEAVE_MS = 180;
+const INTRO_IDLE_MS = 10_000;
+const INTRO_TILT_ACTIVITY_DISTANCE = 0.03;
 const INTRO_READING_APPROACH_RADIUS = 62;
 const INTRO_READING_PAN_SECONDS = 0.62;
 const INTRO_RETURN_PAN_SECONDS = 0.48;
@@ -80,7 +83,9 @@ type Viewport = { width: number; height: number };
 type StageBounds = { left: number; top: number; scale: number };
 type ChapterDwell = { chapter: ChapterId; point: Point | null; timer: number };
 type ReadingSide = 'above' | 'left' | 'right';
-type IntroReading = { chapter: ChapterId; center: Point; origin: Point | null; ready: boolean };
+type IntroChromePanel = 'info' | 'manifesto';
+type IntroReading = { kind: 'chapter'; chapter: ChapterId; center: Point; origin: Point | null; ready: boolean };
+type IntroExplanation = IntroReading | { kind: IntroChromePanel };
 
 // Column origins in the design viewport after the chapter reaches its center.
 const INTRO_READING_COLUMNS: Record<ChapterId, { side: ReadingSide; left: number; top: number }> = {
@@ -109,6 +114,15 @@ function isAlongReadingApproach(point: Point, origin: Point, destination: Point)
     INTRO_READING_APPROACH_RADIUS;
 }
 
+function getChromePanel(target: Element | null): IntroChromePanel | undefined {
+  const panel = target?.closest('[data-intro-panel]')?.getAttribute('data-intro-panel');
+  return panel === 'info' || panel === 'manifesto' ? panel : undefined;
+}
+
+function getChapterHotspot(target: Element | null) {
+  return target?.closest<HTMLButtonElement>('[data-intro-hotspot]:enabled')?.dataset.introHotspot as ChapterId | undefined;
+}
+
 export default function IntroScene({
   viewport,
   playReferenceScale,
@@ -129,22 +143,30 @@ export default function IntroScene({
   const isPresent = !starting;
   const sceneRef = useRef<HTMLElement>(null);
   const tiltRef = useRef<Point | null>(null);
+  const tiltActivity = useRef<Point | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stageBounds = useRef<StageBounds | null>(null);
   const cursorRef = useRef<Point | null>(null);
+  const pointerFrame = useRef<number | null>(null);
   const dwellRef = useRef<ChapterDwell | null>(null);
   const leaveTimer = useRef<number | null>(null);
   const reachedReading = useRef(false);
+  const readingScroll = useRef<number | null>(null);
   const returningRef = useRef(false);
   const recheckHoverAfterReturn = useRef(false);
   const wheelTargetRef = useRef<Point | null>(null);
+  const lastActivity = useRef(0);
+  const restingRef = useRef(false);
   const pointerOnArtwork = useMotionValue<Point | null>(null);
   const { x: panX, y: panY, backdropX, backdropY, move: panTo } = useIntroPan();
   const [imagesReady, setImagesReady] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
-  const [reading, setReading] = useState<IntroReading | null>(null);
+  const [explanation, setExplanation] = useState<IntroExplanation | null>(null);
   const [returning, setReturning] = useState(false);
+  const [resting, setResting] = useState(false);
   const [mirrorOpen, setMirrorOpen] = useState(false);
+  const interactive = isPresent && copyVisible;
+  const reading = explanation?.kind === 'chapter' ? explanation : null;
   const scale = Math.min(
     viewport.width / INTRO_DESIGN_VIEWPORT.width,
     viewport.height / INTRO_DESIGN_VIEWPORT.height,
@@ -180,7 +202,7 @@ export default function IntroScene({
 
   const updatePointerOnArtwork = useCallback(() => {
     const scroller = scrollerRef.current;
-    if (!scroller) return;
+    if (!scroller || restingRef.current) return;
 
     const tilt = tiltRef.current;
     if (tilt) {
@@ -206,31 +228,42 @@ export default function IntroScene({
     dwellRef.current = null;
   }, []);
 
-  const clearReadingLeave = useCallback(() => {
+  const clearExplanationLeave = useCallback(() => {
     if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current);
     leaveTimer.current = null;
   }, []);
 
-  const dismissReading = useCallback(() => {
-    if (returningRef.current || (!reading && !panX.get() && !panY.get())) return;
-    returningRef.current = true;
+  const dismissExplanation = () => {
     recheckHoverAfterReturn.current = false;
     clearDwell();
-    clearReadingLeave();
+    clearExplanationLeave();
+    if (!explanation) return;
+    setExplanation(null);
+    if (!reading) return;
+
+    returningRef.current = true;
     wheelTargetRef.current = null;
-    setReading(null);
     setReturning(true);
     panTo(NO_PAN, INTRO_RETURN_PAN_SECONDS, () => {
+      readingScroll.current = null;
       returningRef.current = false;
       setReturning(false);
       updatePointerOnArtwork();
     });
-  }, [clearDwell, clearReadingLeave, panTo, panX, panY, reading, updatePointerOnArtwork]);
+  };
+
+  const noteActivity = useCallback(() => {
+    lastActivity.current = performance.now();
+    if (restingRef.current) {
+      restingRef.current = false;
+      setResting(false);
+    }
+  }, []);
 
   useEffect(() => () => {
     clearDwell();
-    clearReadingLeave();
-  }, [clearDwell, clearReadingLeave]);
+    clearExplanationLeave();
+  }, [clearDwell, clearExplanationLeave]);
 
   useLayoutEffect(() => {
     const bounds = scrollerRef.current?.getBoundingClientRect();
@@ -242,18 +275,19 @@ export default function IntroScene({
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (starting || !reading || reading.ready || !scroller) return;
-    const scrollTop = scroller.scrollTop;
+    const scrollTop = readingScroll.current ?? scroller.scrollTop;
+    readingScroll.current = scrollTop;
     scroller.scrollTo({ top: scrollTop, behavior: 'instant' });
     panTo({ x: STAGE_CENTER.x - reading.center.x, y: STAGE_CENTER.y + scrollTop - reading.center.y },
       INTRO_READING_PAN_SECONDS, () => {
-        setReading((current) => current === reading ? { ...current, ready: true } : current);
+        setExplanation((current) => current === reading ? { ...current, ready: true } : current);
       });
   }, [panTo, reading, starting]);
 
   useLayoutEffect(() => {
     if (!starting) return;
     clearDwell();
-    clearReadingLeave();
+    clearExplanationLeave();
     wheelTargetRef.current = null;
     const scrollTop = scrollerRef.current?.scrollTop ?? 0;
     let frame = 0;
@@ -263,19 +297,7 @@ export default function IntroScene({
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [clearDwell, clearReadingLeave, onEnterPlay, panTo, rabbitHoleY, starting]);
-
-  const readingChapter = reading?.chapter;
-
-  useEffect(() => {
-    if (!isPresent) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !(event.target instanceof HTMLElement &&
-        event.target.closest('input, textarea, select, [contenteditable="true"]'))) dismissReading();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dismissReading, isPresent]);
+  }, [clearDwell, clearExplanationLeave, onEnterPlay, panTo, rabbitHoleY, starting]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -314,58 +336,136 @@ export default function IntroScene({
   });
   const { phase } = letterMotion;
   const lettersActive = phase !== 'assembled';
+  const canExplain = interactive && !lettersActive;
   const handleTilt = useCallback((tilt: Point) => {
+    const previous = tiltActivity.current;
+    if (!previous || Math.hypot(tilt.x - previous.x, tilt.y - previous.y) >= INTRO_TILT_ACTIVITY_DISTANCE) {
+      tiltActivity.current = tilt;
+      noteActivity();
+    }
     tiltRef.current = tilt;
     updatePointerOnArtwork();
-  }, [updatePointerOnArtwork]);
+  }, [noteActivity, updatePointerOnArtwork]);
   const { start: startTilt, stop: stopTilt } = useIntroTilt(handleTilt);
 
-  useEffect(() => {
-    if (!isPresent) stopTilt();
-  }, [isPresent, stopTilt]);
+  const resetTilt = useCallback(() => {
+    stopTilt();
+    tiltRef.current = null;
+    tiltActivity.current = null;
+  }, [stopTilt]);
 
   useEffect(() => {
-    if (!isPresent || !copyVisible) return;
+    if (!isPresent) resetTilt();
+  }, [isPresent, resetTilt]);
 
+  const cancelPointerRead = useCallback(() => {
+    if (pointerFrame.current !== null) window.cancelAnimationFrame(pointerFrame.current);
+    pointerFrame.current = null;
+  }, []);
+
+  const pointAt = (chapter: ChapterId, point: Point | null) => {
+    if (!canExplain || !showChapters || returningRef.current || restingRef.current) return;
+    if (reading && (!reading.ready || reading.chapter === chapter)) return;
+    const pending = dwellRef.current;
+    if (pending?.chapter === chapter && (!point || !pending.point ||
+      Math.hypot(point.x - pending.point.x, point.y - pending.point.y) < INTRO_DWELL_DRIFT)) return;
+
+    clearDwell();
+    const title = titles.find(({ edge }) => edge.chapter.id === chapter);
+    if (!title) return;
+    const timer = window.setTimeout(() => {
+      dwellRef.current = null;
+      const cursor = cursorRef.current;
+      if (point && (!cursor || getChapterHotspot(document.elementFromPoint(cursor.x, cursor.y)) !== chapter)) return;
+
+      clearExplanationLeave();
+      reachedReading.current = false;
+      wheelTargetRef.current = null;
+      const bounds = stageBounds.current;
+      const origin = point && bounds?.scale
+        ? { x: (point.x - bounds.left) / bounds.scale, y: (point.y - bounds.top) / bounds.scale }
+        : null;
+      setExplanation({ kind: 'chapter', chapter, center: title.center, origin, ready: false });
+    }, INTRO_CHAPTER_DWELL_MS);
+    dwellRef.current = { chapter, point, timer };
+  };
+
+  const openChromePanel = (kind: IntroChromePanel) => {
+    if (!canExplain || reading || returningRef.current || restingRef.current) return;
+    clearDwell();
+    clearExplanationLeave();
+    if (explanation?.kind !== kind) setExplanation({ kind });
+  };
+
+  const readPointer = useEffectEvent((target: Element | null) => {
+    const cursor = cursorRef.current;
+    if (!cursor || returningRef.current || restingRef.current) return;
+    if (!explanation) updatePointerOnArtwork();
+    if (!canExplain) return;
+
+    const panel = getChromePanel(target);
+    if (panel && !reading) {
+      openChromePanel(panel);
+      return;
+    }
+
+    const chapter = getChapterHotspot(target);
+    if (chapter && chapter !== reading?.chapter) pointAt(chapter, cursor);
+    else clearDwell();
+    if (!explanation) return;
+
+    let keepExplanation = Boolean(chapter);
+    if (reading) {
+      const inReading = chapter === reading.chapter || Boolean(target?.closest('[data-intro-description-ready]'));
+      if (reading.ready && inReading) reachedReading.current = true;
+      const bounds = stageBounds.current;
+      const crossingToReading = reading.origin && !reachedReading.current && bounds?.scale &&
+        isAlongReadingApproach({ x: (cursor.x - bounds.left) / bounds.scale, y: (cursor.y - bounds.top) / bounds.scale },
+          reading.origin, STAGE_CENTER);
+      keepExplanation = inReading || Boolean(crossingToReading) || Boolean(reading.ready && chapter);
+    }
+    if (keepExplanation) clearExplanationLeave();
+    else if (leaveTimer.current === null) {
+      leaveTimer.current = window.setTimeout(() => {
+        dismissExplanation();
+        if (reading && panel && cursorRef.current) recheckHoverAfterReturn.current = true;
+      }, INTRO_EXPLANATION_LEAVE_MS);
+    }
+  });
+
+  const leaveCanvas = useEffectEvent(() => {
+    cursorRef.current = null;
+    cancelPointerRead();
+    dismissExplanation();
+  });
+
+  const handleEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || (event.target instanceof HTMLElement &&
+        event.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+    cancelPointerRead();
+    dismissExplanation();
+  });
+
+  useEffect(() => {
     const scroller = scrollerRef.current;
-    let frame: number | null = null;
+    if (!interactive || !scroller) return;
     let pointerTarget: Element | null = null;
 
-    const readPointer = () => {
-      frame = null;
-      if (!reading && !returningRef.current) updatePointerOnArtwork();
-      const cursor = cursorRef.current;
-      const bounds = stageBounds.current;
-      if (!reading || !cursor || !bounds?.scale) return;
-
-      const hotspot = pointerTarget?.closest<HTMLButtonElement>('[data-intro-hotspot]');
-      const inReading = hotspot?.dataset.introHotspot === reading.chapter ||
-        pointerTarget?.closest('[data-intro-description-ready]')?.getAttribute('data-intro-description') === reading.chapter;
-      if (reading.ready && inReading) reachedReading.current = true;
-      const viewPoint = { x: (cursor.x - bounds.left) / bounds.scale, y: (cursor.y - bounds.top) / bounds.scale };
-      const crossingToReading = reading.origin && !reachedReading.current &&
-        isAlongReadingApproach(viewPoint, reading.origin, STAGE_CENTER);
-      const switchingChapter = reading.ready && hotspot && !hotspot.disabled;
-      if (inReading || crossingToReading || switchingChapter) {
-        clearReadingLeave();
-      } else if (leaveTimer.current === null) {
-        leaveTimer.current = window.setTimeout(dismissReading, INTRO_READING_LEAVE_MS);
-      }
-    };
-
     const onPointerMove = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse' && (phase !== 'scattered' || tiltRef.current)) return;
+      const mouse = event.pointerType === 'mouse';
+      if (!mouse && (phase !== 'scattered' || tiltRef.current)) return;
+      const previous = cursorRef.current;
+      if (event.clientX === previous?.x && event.clientY === previous?.y) return;
       cursorRef.current = { x: event.clientX, y: event.clientY };
-      if (returningRef.current && event.pointerType === 'mouse') recheckHoverAfterReturn.current = true;
-      pointerTarget = event.target instanceof Element ? event.target : null;
-      if (frame === null) frame = window.requestAnimationFrame(readPointer);
-    };
-
-    const leaveCanvas = () => {
-      cursorRef.current = null;
-      recheckHoverAfterReturn.current = false;
-      clearDwell();
-      if (reading) dismissReading();
+      noteActivity();
+      if (returningRef.current && mouse) recheckHoverAfterReturn.current = true;
+      pointerTarget = mouse && event.target instanceof Element ? event.target : null;
+      if (pointerFrame.current === null) {
+        pointerFrame.current = window.requestAnimationFrame(() => {
+          pointerFrame.current = null;
+          readPointer(pointerTarget);
+        });
+      }
     };
     const onPointerLeave = (event: PointerEvent) => {
       if (event.pointerType === 'mouse') leaveCanvas();
@@ -373,19 +473,57 @@ export default function IntroScene({
     const onWindowOut = (event: PointerEvent) => {
       if (!event.relatedTarget) onPointerLeave(event);
     };
+    const onBlur = () => leaveCanvas();
+    const onKeyDown = (event: KeyboardEvent) => handleEscape(event);
 
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    scroller.addEventListener('pointermove', onPointerMove, { passive: true });
+    scroller.addEventListener('pointerleave', onPointerLeave, { passive: true });
     window.addEventListener('pointerout', onWindowOut, { passive: true });
-    window.addEventListener('blur', leaveCanvas);
-    scroller?.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
-      if (frame !== null) window.cancelAnimationFrame(frame);
-      window.removeEventListener('pointermove', onPointerMove);
+      cancelPointerRead();
+      scroller.removeEventListener('pointermove', onPointerMove);
+      scroller.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('pointerout', onWindowOut);
-      window.removeEventListener('blur', leaveCanvas);
-      scroller?.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [clearDwell, clearReadingLeave, copyVisible, dismissReading, isPresent, phase, reading, updatePointerOnArtwork]);
+  }, [cancelPointerRead, interactive, noteActivity, phase]);
+
+  const resumeHover = useEffectEvent(() => {
+    const cursor = cursorRef.current;
+    if (cursor) readPointer(document.elementFromPoint(cursor.x, cursor.y));
+  });
+
+  useEffect(() => {
+    if (returning || !recheckHoverAfterReturn.current) return;
+    recheckHoverAfterReturn.current = false;
+    const frame = window.requestAnimationFrame(() => resumeHover());
+    return () => window.cancelAnimationFrame(frame);
+  }, [returning]);
+
+  const resetAfterIdle = useEffectEvent(() => {
+    restingRef.current = true;
+    setResting(true);
+    cancelPointerRead();
+    dismissExplanation();
+    resetTilt();
+    pointerOnArtwork.set(null);
+    letterMotion.reassemble();
+  });
+
+  useEffect(() => {
+    if (!interactive || resting) return;
+    lastActivity.current = performance.now();
+    const checkForIdle = () => {
+      const remaining = INTRO_IDLE_MS - (performance.now() - lastActivity.current);
+      if (remaining > 0) timer = window.setTimeout(checkForIdle, remaining);
+      else resetAfterIdle();
+    };
+    let timer = window.setTimeout(checkForIdle, INTRO_IDLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [interactive, resting]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -400,73 +538,51 @@ export default function IntroScene({
     };
   }, []);
 
-  const pointAt = (chapter: ChapterId, point: Point | null) => {
-    if (!isPresent || !copyVisible || !showChapters || lettersActive || returningRef.current) return;
-    if (reading && (!reading.ready || reading.chapter === chapter)) return;
+  const handleFocus = (event: FocusEvent<HTMLElement>) => {
+    if (!canExplain || !event.target.matches(':focus-visible')) return;
+    const panel = getChromePanel(event.target);
+    const chapter = getChapterHotspot(event.target);
+    if (!panel && !chapter) return;
+    noteActivity();
+    if (panel) openChromePanel(panel);
+    else if (chapter) pointAt(chapter, null);
+  };
+
+  const handleBlur = (event: FocusEvent<HTMLElement>) => {
     const pending = dwellRef.current;
-    if (pending?.chapter === chapter && (!point || !pending.point ||
-      Math.hypot(point.x - pending.point.x, point.y - pending.point.y) < INTRO_DWELL_DRIFT)) return;
+    if (pending?.point === null && getChapterHotspot(event.target) === pending.chapter) clearDwell();
+  };
+
+  const handleClick = (event: MouseEvent<HTMLElement>) => {
+    if (!isPresent || event.button !== 0) return;
+    noteActivity();
+    cancelPointerRead();
+    if (event.detail > 0) cursorRef.current = { x: event.clientX, y: event.clientY };
+    if (explanation || returningRef.current) {
+      dismissExplanation();
+      return;
+    }
 
     clearDwell();
-    const title = titles.find(({ edge }) => edge.chapter.id === chapter);
-    if (!title) return;
-    const timer = window.setTimeout(() => {
-      dwellRef.current = null;
-      clearReadingLeave();
-      reachedReading.current = false;
-      wheelTargetRef.current = null;
-      const bounds = stageBounds.current;
-      const origin = point && bounds?.scale
-        ? { x: (point.x - bounds.left) / bounds.scale, y: (point.y - bounds.top) / bounds.scale }
-        : null;
-      setReading({ chapter, center: title.center, origin, ready: false });
-    }, INTRO_CHAPTER_DWELL_MS);
-    dwellRef.current = { chapter, point, timer };
-  };
-
-  const resumeHover = useEffectEvent(() => {
-    const cursor = cursorRef.current;
-    if (!cursor) return;
-    const hotspot = document.elementFromPoint(cursor.x, cursor.y)?.closest<HTMLButtonElement>('[data-intro-hotspot]');
-    const chapter = hotspot?.dataset.introHotspot as ChapterId | undefined;
-    if (chapter && !hotspot?.disabled) pointAt(chapter, cursor);
-  });
-
-  useEffect(() => {
-    if (returning || !recheckHoverAfterReturn.current) return;
-    recheckHoverAfterReturn.current = false;
-    const frame = window.requestAnimationFrame(() => resumeHover());
-    return () => window.cancelAnimationFrame(frame);
-  }, [returning]);
-
-  const pointAway = (chapter: ChapterId) => {
-    if (dwellRef.current?.chapter === chapter) clearDwell();
-  };
-
-  const toggleMirror = (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    clearDwell();
-    setMirrorOpen((open) => !open);
-  };
-
-  const toggleLetters = (event: MouseEvent<HTMLElement>) => {
-    if (!isPresent || !copyVisible || !showChapters || returningRef.current || event.button !== 0) return;
-    if (reading && !reading.ready) return;
+    const clicked = event.target instanceof Element ? event.target : null;
+    if (clicked?.closest('[data-intro-rabbit-hole]')) {
+      setMirrorOpen((open) => !open);
+      return;
+    }
+    if (!interactive) return;
 
     const nativeEvent = event.nativeEvent as PointerEvent;
     const fromTouch = nativeEvent.pointerType === 'touch' ||
       (!nativeEvent.pointerType && window.matchMedia('(pointer: coarse)').matches);
-
-    stopTilt();
-    tiltRef.current = null;
-    if (event.detail > 0) {
-      cursorRef.current = { x: event.clientX, y: event.clientY };
-      updatePointerOnArtwork();
+    const panel = getChromePanel(clicked);
+    if (fromTouch && !lettersActive && panel) {
+      openChromePanel(panel);
+      return;
     }
-    clearDwell();
-    clearReadingLeave();
-    wheelTargetRef.current = null;
-    setReading(null);
+    if (!showChapters) return;
+
+    resetTilt();
+    updatePointerOnArtwork();
     const target = pointerOnArtwork.get() ?? {
       x: STAGE_CENTER.x - panX.get(),
       y: (scrollerRef.current?.scrollTop ?? 0) + STAGE_CENTER.y - panY.get(),
@@ -476,11 +592,15 @@ export default function IntroScene({
 
   const scrollArtwork = () => {
     clearDwell();
+    const scroller = scrollerRef.current;
+    if (scroller && readingScroll.current !== null && scroller.scrollTop !== readingScroll.current) {
+      scroller.scrollTo({ top: readingScroll.current, behavior: 'instant' });
+    }
     updatePointerOnArtwork();
   };
 
   const animation = imagesReady ? 'shown' : 'hidden';
-  const followingPointer = isPresent && !reading && !returning;
+  const followingPointer = isPresent && !explanation && !returning && !resting;
   const stageStyle = {
     width: INTRO_DESIGN_VIEWPORT.width,
     height: INTRO_DESIGN_VIEWPORT.height,
@@ -500,10 +620,13 @@ export default function IntroScene({
         aria-label="Looking-Glass World introduction"
         data-intro-scene
         data-intro-leaving={starting || undefined}
-        data-intro-reading={readingChapter}
+        data-intro-explanation={explanation?.kind}
+        data-intro-reading={reading?.chapter}
         data-intro-scroll-locked={Boolean(reading || returning) || undefined}
         data-intro-letter-phase={phase}
-        onClick={toggleLetters}
+        onClick={handleClick}
+        onFocusCapture={handleFocus}
+        onBlurCapture={handleBlur}
       >
         <div
           ref={scrollerRef}
@@ -551,7 +674,6 @@ export default function IntroScene({
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ duration: TITLE_FADE, ease: 'easeOut' }}
-                    onClick={toggleMirror}
                   />
                 </>
               )}
@@ -577,10 +699,9 @@ export default function IntroScene({
                       paintSize={paintSize}
                       lettersActive={lettersActive}
                       pointer={pointerOnArtwork}
-                      interactive={copyVisible && isPresent}
+                      interactive={canExplain}
                       followingPointer={followingPointer}
-                      onPointAt={pointAt}
-                      onPointAway={pointAway}
+                      resting={resting}
                     />
                   </motion.div>
                 );
@@ -591,7 +712,7 @@ export default function IntroScene({
                   key={edge.chapter.id}
                   chapter={edge.chapter.id}
                   center={center}
-                  ready={Boolean(!lettersActive && reading?.ready && readingChapter === edge.chapter.id)}
+                  ready={Boolean(canExplain && reading?.ready && reading.chapter === edge.chapter.id)}
                   settings={settings}
                 />
               ))}
@@ -599,7 +720,9 @@ export default function IntroScene({
               <IntroChrome
                 settings={settings}
                 animation={animation}
-                interactive={copyVisible && isPresent}
+                interactive={interactive}
+                canExplain={canExplain}
+                panel={explanation?.kind === 'chapter' ? undefined : explanation?.kind}
                 onReveal={() => setCopyVisible(true)}
               />
             </motion.div>
@@ -638,7 +761,6 @@ function IntroChapterDescription({ chapter, center, ready, settings }: {
         animate={{ opacity: ready ? 1 : 0 }}
         transition={{ duration: 0.24, ease: 'easeOut' }}
         style={descriptionStyle}
-        onClick={(event) => event.stopPropagation()}
       >
         <span className={styles.manifestoChinese} data-typo-scope={`intro.manifesto.${chapter}.zh`}>
           {settings[`${chapter}ManifestoZh`]}
@@ -661,8 +783,7 @@ function IntroChapterTitle({
   pointer,
   interactive,
   followingPointer,
-  onPointAt,
-  onPointAway,
+  resting,
 }: {
   chapter: ChapterConfig;
   center: Point;
@@ -673,8 +794,7 @@ function IntroChapterTitle({
   pointer: MotionValue<Point | null>;
   interactive: boolean;
   followingPointer: boolean;
-  onPointAt: (chapter: ChapterId, point: Point | null) => void;
-  onPointAway: (chapter: ChapterId) => void;
+  resting: boolean;
 }) {
   const targetAngle = useMotionValue(0);
   const rotation = useSpring(targetAngle, TITLE_TURN_SPRING);
@@ -682,16 +802,18 @@ function IntroChapterTitle({
   const wasActive = useRef(false);
 
   useLayoutEffect(() => {
-    if (lettersActive || !followingPointer) {
+    if (!lettersActive && wasActive.current) {
+      targetAngle.jump(0);
+      rotation.jump(0);
+    } else if (!lettersActive && resting) {
+      targetAngle.set(360 * Math.round(rotation.get() / 360));
+    } else if (lettersActive || !followingPointer) {
       const current = rotation.get();
       targetAngle.jump(current);
       rotation.jump(current);
-    } else if (wasActive.current) {
-      targetAngle.jump(0);
-      rotation.jump(0);
     }
     wasActive.current = lettersActive;
-  }, [followingPointer, lettersActive, rotation, targetAngle]);
+  }, [followingPointer, lettersActive, resting, rotation, targetAngle]);
 
   useMotionValueEvent(pointer, 'change', (position) => {
     if (!position || !interactive || !followingPointer || reducedMotion || lettersActive) return;
@@ -720,15 +842,7 @@ function IntroChapterTitle({
         className={styles.introChapterHotspot}
         data-intro-hotspot={chapter.id}
         style={{ width: width * INTRO_CHAPTER_HOTSPOT_SCALE, height: height * INTRO_CHAPTER_HOTSPOT_SCALE }}
-        disabled={!interactive || lettersActive}
-        onPointerMove={(event) => {
-          if (event.pointerType === 'mouse') onPointAt(chapter.id, { x: event.clientX, y: event.clientY });
-        }}
-        onPointerLeave={() => onPointAway(chapter.id)}
-        onFocus={(event) => {
-          if (event.currentTarget.matches(':focus-visible')) onPointAt(chapter.id, null);
-        }}
-        onBlur={() => onPointAway(chapter.id)}
+        disabled={!interactive}
         aria-label={chapter.label}
       />
     </>
@@ -739,11 +853,15 @@ function IntroChrome({
   settings,
   animation,
   interactive,
+  canExplain,
+  panel,
   onReveal,
 }: {
   settings: PrototypeSettings;
   animation: 'hidden' | 'shown';
   interactive: boolean;
+  canExplain: boolean;
+  panel: IntroChromePanel | undefined;
   onReveal: () => void;
 }) {
   return (
@@ -759,18 +877,20 @@ function IntroChrome({
         if (definition === 'shown') onReveal();
       }}
     >
-      <div className={styles.introInfo} tabIndex={0}>
+      <div className={styles.introInfo} tabIndex={0} inert={!canExplain} data-intro-panel="info"
+        data-intro-panel-open={(canExplain && panel === 'info') || undefined}>
         <span className={`${styles.chromeEnglish} ${styles.infoLabel}`} data-typo-scope="intro.infoLabel">info</span>
-        <div className={styles.introInfoText} aria-hidden="true">
+        <div className={styles.introInfoText} inert={!canExplain || panel !== 'info'}>
           <p className={styles.infoChinese} data-typo-scope="intro.preface.zh">{settings.prefaceZh}</p>
           <p className={styles.infoEnglish} data-typo-scope="intro.preface.en">{settings.prefaceEn}</p>
         </div>
       </div>
 
-      <header className={styles.introTitle} tabIndex={0}>
+      <header className={styles.introTitle} tabIndex={0} inert={!canExplain} data-intro-panel="manifesto"
+        data-intro-panel-open={(canExplain && panel === 'manifesto') || undefined}>
         <span className={styles.chromeChinese} data-typo-scope="intro.title.zh">镜中宣言</span>
         <span className={styles.chromeEnglish} data-typo-scope="intro.title.en">Looking-Glass Manifesto</span>
-        <span className={styles.introTitleDetail} aria-hidden="true">
+        <span className={styles.introTitleDetail} inert={!canExplain || panel !== 'manifesto'}>
           <span className={`${styles.chromeChinese} ${styles.introTitleDetailChinese}`} data-typo-scope="intro.titleText.zh">拟像从来都不是隐藏真理之物——隐藏了没有真理这回事的正是真理。拟像是真的。</span>
           <span className={`${styles.chromeEnglish} ${styles.introTitleDetailEnglish}`} data-typo-scope="intro.titleText.en">The simulacrum is never what hides the truth - it is truth that hides the fact that there is none. The simulacrum is true.</span>
         </span>

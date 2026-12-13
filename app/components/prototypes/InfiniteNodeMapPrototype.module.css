@@ -787,10 +787,12 @@
   overflow-wrap: anywhere;
   overflow: auto;
   overscroll-behavior: contain;
+  visibility: hidden;
   pointer-events: none;
 }
 
 .introDescription[data-intro-description-ready] {
+  visibility: visible;
   pointer-events: auto;
 }
 
@@ -862,6 +864,7 @@
   font-size: var(--intro-preface-text-size);
   line-height: 1.55;
   opacity: 0;
+  visibility: hidden;
   overflow: visible;
   pointer-events: none;
   text-align: justify;
@@ -869,14 +872,14 @@
   transition: opacity 220ms ease;
 }
 
-.introInfo:hover .infoLabel,
-.introInfo:focus-visible .infoLabel {
+.introInfo[data-intro-panel-open] .infoLabel {
   opacity: 0;
 }
 
-.introInfo:hover .introInfoText,
-.introInfo:focus-visible .introInfoText {
+.introInfo[data-intro-panel-open] .introInfoText {
+  visibility: visible;
   opacity: 1;
+  pointer-events: auto;
 }
 
 .infoChinese,
@@ -1008,15 +1011,17 @@
   font-size: var(--intro-title-detail-text-size);
   line-height: 1.35;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   text-align: center;
   transform: translateX(-50%);
   transition: opacity 220ms ease;
 }
 
-.introTitle:hover .introTitleDetail,
-.introTitle:focus-visible .introTitleDetail {
+.introTitle[data-intro-panel-open] .introTitleDetail {
+  visibility: visible;
   opacity: 1;
+  pointer-events: auto;
 }
 
 .introTitleDetailChinese {
