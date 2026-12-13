@@ -3,8 +3,6 @@
 import dynamic from 'next/dynamic';
 import { motion, useMotionValueEvent, useTransform } from 'framer-motion';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { assetPath } from '../../utils/assetPath';
-import { ChapterImage } from './ChapterImage';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
 import {
   DODECAHEDRON_MAP_RADIUS,
@@ -15,7 +13,6 @@ import {
   getDodecahedronMapCell,
   type DodecahedronMapCell,
 } from './dodecahedronMapModel';
-import { CHAPTERS, type ChapterId } from './infiniteNodeMapModel';
 import { getIntroViewportScale } from './introArtworkLayout';
 import type { PentagonPoint } from './pentagonPatchTopology';
 import type { IntroCamera } from './useIntroPan';
@@ -50,12 +47,10 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
   const [flying, setFlying] = useState(false);
   const [showResult, setShowResult] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [chapterEntrance, setChapterEntrance] = useState<ChapterId | null>(null);
   const drag = useRef<Drag | null>(null);
   const rolling = useRef(false);
-  const movedSincePress = useRef(false);
-  const portal = useRef<HTMLButtonElement>(null);
   const activeCell = destination ?? current;
+  const chapterLabel = d12ChapterNumberAssets[current.chapter].label;
   const sceneScale = Math.max(0.001, getIntroViewportScale(viewport));
 
   useEffect(() => {
@@ -81,7 +76,6 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
 
   function beginDrag(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0 || rolling.current) return;
-    movedSincePress.current = false;
     drag.current = { id: event.pointerId, pointer: { x: event.clientX, y: event.clientY }, start: position(), moved: false };
   }
 
@@ -94,7 +88,6 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
       if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
       setShowResult(false);
       gesture.moved = true;
-      movedSincePress.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
       camera.stop();
       gesture.start = position();
@@ -124,7 +117,7 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
   }
 
   function startThrow() {
-    if (rolling.current || drag.current || destination || chapterEntrance) return false;
+    if (rolling.current || drag.current || destination) return false;
     rolling.current = true;
     setShowResult(false);
     setFlying(true);
@@ -139,11 +132,6 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
     else arrive(next, RESULT_PAN_SECONDS);
   }
 
-  function closeEntrance() {
-    setChapterEntrance(null);
-    window.requestAnimationFrame(() => portal.current?.focus({ preventScroll: true }));
-  }
-
   return (
     <>
       <NearbyHoles camera={camera} home={home} viewport={viewport} scale={sceneScale} dotDiameter={dotDiameter} />
@@ -156,9 +144,9 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
         data-rabbit-hole={current.address}
         data-chapter={current.chapter}
         role="region"
-        aria-label="第一人称，拖动或使用方向键寻找兔子洞"
+        aria-label={`第一人称，当前落点为${chapterLabel}，拖动或使用方向键寻找兔子洞`}
         tabIndex={0}
-        inert={Boolean(chapterEntrance) || flying}
+        inert={flying}
         onPointerDown={beginDrag}
         onPointerMove={pan}
         onPointerUp={release}
@@ -169,33 +157,22 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
         onLostPointerCapture={release}
         onKeyDown={moveByKey}
       >
-        <button
-          ref={portal}
-          className={styles.portal}
-          type="button"
-          data-rabbit-portal
-          disabled={dragging || flying || Boolean(destination)}
-          aria-label={`进入${d12ChapterNumberAssets[current.chapter].label}章节入口`}
-          onClick={(event) => {
-            if ((event.detail > 0 && movedSincePress.current) || destination || dragging) return;
-            setChapterEntrance(current.chapter);
-          }}
-        >
-          <span aria-hidden="true" className={styles.portalLabel}>{d12ChapterNumberAssets[current.chapter].label}</span>
-        </button>
+        {!dragging && !flying && !destination && (
+          <span aria-hidden="true" className={styles.holeHint}>
+            <span>{chapterLabel}</span>
+          </span>
+        )}
       </div>
       <D12Throw
         viewport={viewport}
         modelScale={modelScale}
         faceIndex={activeCell.faceIndex}
         flying={flying}
-        blocked={dragging || Boolean(destination || chapterEntrance)}
-        showResult={showResult && !chapterEntrance}
+        blocked={dragging || Boolean(destination)}
+        showResult={showResult}
         onStart={startThrow}
         onLand={land}
-        onOpen={() => setChapterEntrance(current.chapter)}
       />
-      {chapterEntrance && <ChapterEntrance chapter={chapterEntrance} onClose={closeEntrance} />}
     </>
   );
 }
@@ -245,29 +222,5 @@ function NearbyHoles({ camera, home, viewport, scale, dotDiameter }: {
         ))}
       </motion.g>
     </svg>
-  );
-}
-
-function ChapterEntrance({ chapter, onClose }: { chapter: ChapterId; onClose: () => void }) {
-  const artwork = CHAPTERS.find(({ id }) => id === chapter)!;
-  const back = useRef<HTMLButtonElement>(null);
-  useEffect(() => back.current?.focus({ preventScroll: true }), []);
-
-  return (
-    <section
-      className={styles.entrance}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${artwork.label} 章节入口`}
-      data-chapter-entrance={chapter}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose();
-        if (event.key === 'Tab') event.preventDefault();
-      }}
-    >
-      <button ref={back} type="button" className={styles.back} onClick={onClose}>← 返回落点</button>
-      <div className={styles.wordmark}><ChapterImage src={artwork.src} label={artwork.label} /></div>
-      <div className={styles.mirror} style={{ backgroundImage: `url(${assetPath('/Mirror.png')})` }} aria-hidden="true" />
-    </section>
   );
 }

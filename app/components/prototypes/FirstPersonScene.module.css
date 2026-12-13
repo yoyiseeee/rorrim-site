@@ -28,27 +28,17 @@
   outline-offset: -2px;
 }
 
-.portal {
+.holeHint {
   position: absolute;
   left: 50%;
   top: 50%;
-  display: grid;
   width: 44px;
   height: 44px;
-  padding: 0;
-  place-items: center;
-  border: 0;
   border-radius: 50%;
-  background: transparent;
   transform: translate(-50%, -50%);
-  cursor: pointer;
 }
 
-.portal:disabled {
-  pointer-events: none;
-}
-
-.portalLabel {
+.holeHint span {
   position: absolute;
   top: calc(100% + 3px);
   left: 50%;
@@ -63,68 +53,13 @@
   white-space: nowrap;
 }
 
-.portal:not(:disabled):hover .portalLabel,
-.portal:focus-visible .portalLabel {
+.holeHint:hover span {
   opacity: 1;
-}
-
-.entrance {
-  position: absolute;
-  inset: 0;
-  z-index: 10;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  place-items: center;
-  padding: clamp(54px, 9vh, 100px) 20px clamp(22px, 5vh, 72px);
-  background: #fff;
-  animation: reveal 250ms ease both;
-}
-
-.back {
-  position: absolute;
-  left: clamp(16px, 3vw, 50px);
-  top: clamp(13px, 4vh, 48px);
-  border: 0;
-  padding: 6px 0;
-  background: transparent;
-  color: #161616;
-  font-family: "AkzidenzGrotesk", "Helvetica Neue", Arial, sans-serif;
-  font-size: 14px;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  cursor: pointer;
-}
-
-.wordmark {
-  display: grid;
-  width: min(77vw, 780px);
-  height: 100%;
-  min-height: 0;
-  place-items: center;
-}
-
-.wordmark img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  filter: none;
-}
-
-.mirror {
-  width: min(66vw, 360px);
-  height: 100%;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
 }
 
 @keyframes reveal {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .entrance { animation: none; }
 }
 
 .die {
@@ -136,8 +71,7 @@
   mix-blend-mode: normal;
 }
 
-.dieButton,
-.dieResult {
+.dieButton {
   position: absolute;
   left: 0;
   border: 0;
@@ -145,9 +79,6 @@
   pointer-events: auto;
   cursor: pointer;
   color: #000;
-}
-
-.dieButton {
   top: 0;
   transform: translate(-50%, -50%);
   background: transparent;
@@ -155,8 +86,7 @@
   overflow: visible;
 }
 
-.dieButton[aria-disabled='true'],
-.dieResult:disabled {
+.dieButton[aria-disabled='true'] {
   pointer-events: none;
   cursor: default;
 }
@@ -180,6 +110,9 @@
 }
 
 .dieResult {
+  position: absolute;
+  left: 0;
+  color: #000;
   background: #fff;
   white-space: nowrap;
   transform: translateX(-50%);
@@ -188,8 +121,6 @@
   animation: reveal 200ms ease-out both;
 }
 
-.dieResult:hover,
-.dieResult:focus-visible {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+@media (prefers-reduced-motion: reduce) {
+  .dieResult { animation: none; }
 }

@@ -61,7 +61,7 @@ function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLD
 }
 
 export default function D12Throw({
-  viewport, modelScale, faceIndex, flying, blocked, showResult, onStart, onLand, onOpen,
+  viewport, modelScale, faceIndex, flying, blocked, showResult, onStart, onLand,
 }: {
   viewport: Viewport;
   modelScale: number;
@@ -71,7 +71,6 @@ export default function D12Throw({
   showResult: boolean;
   onStart: () => boolean;
   onLand: (face: number) => void;
-  onOpen: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
@@ -167,8 +166,8 @@ export default function D12Throw({
       </button>
       <div aria-live="polite">
         {showResult && !flying && (
-          <button className={styles.dieResult} type="button" data-d12-result={faceIndex + 1}
-            style={{ top: radius + 6 }} disabled={blocked} onClick={onOpen}>{label}</button>
+          <span className={styles.dieResult} data-d12-result={faceIndex + 1}
+            style={{ top: radius + 6 }}>{label}</span>
         )}
       </div>
     </div>
