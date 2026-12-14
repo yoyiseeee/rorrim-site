@@ -1,6 +1,6 @@
 'use client';
 
-import { useReducedMotion } from 'framer-motion';
+import { useReducedMotion, type MotionValue } from 'framer-motion';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
@@ -11,10 +11,39 @@ import {
 import { rollDodecahedron } from './dodecahedronMapModel';
 import { D12_FACE_CHAPTERS } from './dodecahedronTopology';
 import { getIntroViewportScale } from './introArtworkLayout';
+import { MAX_ZOOM } from './mapNavigation';
 import styles from './FirstPersonScene.module.css';
 
 type Viewport = { width: number; height: number };
 type Cast = { seed: ThrowSeed; face: number };
+
+function fitDie(viewport: Viewport, path: ReturnType<typeof makeThrow> | null,
+  endX: number, endY: number, radius: number, zoom: number) {
+  const { width, height } = viewport;
+  const travel = 1 / Math.sqrt(Math.max(1, zoom));
+  const edge = Math.max(22, 1.25 * radius * zoom);
+  const label = path ? Math.min(50 * zoom, width / 2) : 0;
+  const left = Math.max(label, edge + (path?.left ?? 0) * travel);
+  const right = width - Math.max(label, edge + (path?.right ?? 0) * travel);
+  const top = edge + (path?.top ?? 0) * travel;
+  const bottom = height - Math.max(edge + (path?.bottom ?? 0) * travel, path ? (radius + 30) * zoom : 0);
+  let x = Math.max(left, Math.min(right, endX));
+  let y = Math.max(top, Math.min(bottom, endY));
+
+  // Keep the central hole clear of both the die and the text below it.
+  if (path) {
+    const dx = x - width / 2, dy = y - height / 2;
+    const clearance = Math.hypot(48, radius + 28) * zoom + 12;
+    if (Math.hypot(dx, dy) < clearance) {
+      const offset = Math.sqrt(Math.max(0, clearance ** 2 - dy ** 2));
+      x = Math.max(left, Math.min(right, width / 2 + (endX < width / 2 ? -offset : offset)));
+      if (Math.hypot(x - width / 2, dy) < clearance - 0.01) {
+        y = Math.max(top, Math.min(bottom, height / 2 + (dy < 0 ? -clearance : clearance)));
+      }
+    }
+  }
+  return { x, y, travel };
+}
 
 function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLDivElement) {
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 80);
@@ -26,7 +55,7 @@ function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLD
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     mount.append(renderer.domElement);
   } catch {
-    // A static number and the chapter link still work without WebGL.
+    // A static number and the chapter result still work without WebGL.
   }
   let crop = 0;
   function resize({ width, height }: Viewport, radius: number) {
@@ -38,12 +67,7 @@ function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLD
     if (renderer.domElement.width !== pixels) renderer.setSize(pixels, pixels, false);
     renderer.domElement.style.width = renderer.domElement.style.height = crop + 'px';
   }
-  function draw(root: HTMLElement, { width, height }: Viewport, radius: number) {
-    const p = die.mesh.position;
-    const projection = radius * CAMERA_DISTANCE / (CAMERA_DISTANCE - p.z);
-    const x = width / 2 + p.x * projection;
-    const y = height / 2 - p.y * projection;
-    root.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  function draw({ width, height }: Viewport, x: number, y: number) {
     if (!renderer) return;
     // Crop the actual top-down camera, retaining its vanishing point. Only
     // pixels around the die are drawn, even on a full-screen Retina display.
@@ -61,9 +85,10 @@ function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLD
 }
 
 export default function D12Throw({
-  viewport, modelScale, faceIndex, flying, blocked, showResult, onStart, onLand,
+  viewport, zoom, modelScale, faceIndex, flying, blocked, showResult, onStart, onLand,
 }: {
   viewport: Viewport;
+  zoom: MotionValue<number>;
   modelScale: number;
   faceIndex: number;
   flying: boolean;
@@ -108,25 +133,49 @@ export default function D12Throw({
     const { position, quaternion } = view.mesh;
     const { width, height } = viewport;
     const path = cast && makeThrow(cast.seed, width, height, radius);
+    const endX = path ? width / 2 + path.endX * radius : width - Math.max(113 * scale, radius * 1.25);
+    const endY = path ? height / 2 - path.endY * radius : Math.max(88 * scale, radius * 1.25);
     view.resize(viewport, radius);
     let frame = 0;
+    // Fit the two endpoints once. Interpolation avoids a sideways jolt when
+    // the growing result first reaches the edge or the middle rabbit hole.
+    const normal = fitDie(viewport, path, endX, endY, radius, 1);
+    const enlarged = fitDie(viewport, path, endX, endY, radius, MAX_ZOOM);
+    const place = (magnification: number, dx = 0, dy = 0, lead = 0) => {
+      const t = Math.max(0, magnification - 1) / (MAX_ZOOM - 1);
+      const travel = normal.travel + t * (enlarged.travel - normal.travel);
+      const aimX = normal.x + t * (enlarged.x - normal.x) + travel * dx;
+      const aimY = normal.y + t * (enlarged.y - normal.y) + travel * dy;
+      // Ease the extra distance from outside the screen to zero by first contact.
+      const extra = 2.6 * radius * Math.max(0, magnification - 1);
+      const side = cast?.seed.side;
+      const shiftX = side === 'left' ? -extra : side === 'right' ? extra : 0;
+      const shiftY = side === 'top' ? -extra : side === 'bottom' ? extra : 0;
+      const x = aimX * (1 - lead) + (endX + dx + shiftX) * lead;
+      const y = aimY * (1 - lead) + (endY + dy + shiftY) * lead;
+      host.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${magnification})`;
+    };
+    // A stationary die is composited during a zoom without WebGL redraws.
+    const unsubscribe = zoom.on('change', place);
 
     if (flying && cast && path) {
       const animate = (now: number) => {
         start.current ??= now - path.entry * 1000;
         const time = reducedMotion || !view.supported ? THROW_SECONDS : (now - start.current) / 1000;
         path.pose(time, cast.face, position, quaternion);
-        view.draw(host, viewport, radius);
+        const projection = radius * CAMERA_DISTANCE / (CAMERA_DISTANCE - position.z);
+        const x = width / 2 + position.x * projection;
+        const y = height / 2 - position.y * projection;
+        const lead = Math.max(0, (path.impact - time) / (path.impact - path.entry));
+        place(zoom.get(), x - endX, y - endY, lead * lead);
+        view.draw(viewport, x, y);
         if (time < THROW_SECONDS) frame = requestAnimationFrame(animate);
         else finish(readUpperFace(quaternion));
       };
       animate(performance.now());
     } else {
-      if (path) position.set(path.endX, path.endY, 0);
-      else position.set(
-        (width / 2 - Math.max(113 * scale, radius * 1.25)) / radius,
-        (height / 2 - Math.max(88 * scale, radius * 1.25)) / radius, 0,
-      );
+      position.set((endX - width / 2) / radius, (height / 2 - endY) / radius, 0);
+      place(zoom.get());
       // Keep the existing navigator response to a manual map move.
       const target = FACE_UP[faceIndex];
       if (!initialized.current || reducedMotion || !view.supported) quaternion.copy(target);
@@ -137,12 +186,15 @@ export default function D12Throw({
           quaternion.slerp(target, 0.22);
           frame = requestAnimationFrame(turn);
         }
-        view.draw(host, viewport, radius);
+        view.draw(viewport, endX, endY);
       };
       turn();
     }
-    return () => cancelAnimationFrame(frame);
-  }, [cast, faceIndex, flying, radius, reducedMotion, scale, view, viewport]);
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(frame);
+    };
+  }, [cast, faceIndex, flying, radius, reducedMotion, scale, view, viewport, zoom]);
 
   function throwDie() {
     if (!view || blocked || flying || !onStart()) return;
@@ -159,6 +211,7 @@ export default function D12Throw({
         data-d12-readout={flying ? undefined : chapter}
         aria-label={flying ? '骰子投掷中' : `投掷正十二面体，当前为第 ${faceIndex + 1} 面，${label}`}
         aria-disabled={blocked || flying} onClick={throwDie}
+        onMouseDown={event => { if (event.button === 0) event.preventDefault(); }}
         onKeyDown={event => { if (event.repeat && (event.code === 'Space' || event.key === 'Enter')) event.preventDefault(); }}
       >
         <div ref={mount} className={styles.dieCanvas} aria-hidden="true" />

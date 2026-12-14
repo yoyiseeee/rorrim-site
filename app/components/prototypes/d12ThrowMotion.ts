@@ -119,5 +119,19 @@ export function makeThrow(seed: ThrowSeed, width: number, height: number, radius
     rotation.multiply(FACE_UP[face]);
   }
 
-  return { pose, endX, endY, entry: entry / track.hz };
+  // Project the recorded bounces once. Reserve this travel around the landing
+  // point when fitting a magnified die, rather than clipping individual frames.
+  let left = 0, right = 0, top = 0, bottom = 0;
+  for (let i = track.impact; i < track.frames.length; i++) {
+    const [x, y, z] = track.frames[i];
+    const k = CAMERA_DISTANCE / (CAMERA_DISTANCE - z);
+    const dx = ((endX + mirror * x * c - y * s) * k - endX) * radius;
+    const dy = (endY - (endY + mirror * x * s + y * c) * k) * radius;
+    left = Math.max(left, -dx);
+    right = Math.max(right, dx);
+    top = Math.max(top, -dy);
+    bottom = Math.max(bottom, dy);
+  }
+
+  return { pose, endX, endY, entry: entry / track.hz, impact: track.impact / track.hz, left, right, top, bottom };
 }

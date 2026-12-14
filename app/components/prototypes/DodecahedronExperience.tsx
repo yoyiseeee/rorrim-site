@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import FirstPersonScene from './FirstPersonScene';
 import IntroScene from './IntroScene';
 import { getDodecahedronMapCell, parseRabbitHoleAddress } from './dodecahedronMapModel';
@@ -9,7 +9,7 @@ import { readStoredSettings, SETTINGS_STORAGE_KEY } from './infiniteNodeMapSetti
 import { RABBIT_HOLE_DIAMETER_SCALE } from './introArtworkLayout';
 import { createMapStyle } from './mapSettingsStyle';
 import { generateTypographyCSS, readStoredTypographyPreset, TYPOGRAPHY_RUNTIME_STYLE_ID, TYPOGRAPHY_STORAGE_KEY } from './typographyEngineState';
-import { useIntroPan, type IntroCamera } from './useIntroPan';
+import type { PentagonPoint } from './pentagonPatchTopology';
 import styles from './InfiniteNodeMapPrototype.module.css';
 
 const getViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
@@ -27,11 +27,11 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
   const [viewport, setViewport] = useState(getViewport);
   const [settings] = useState(() => readStoredSettings(window.localStorage.getItem(SETTINGS_STORAGE_KEY)));
   const [starting, setStarting] = useState(false);
-  const [introCamera, setIntroCamera] = useState<IntroCamera | null>(null);
+  const [playing, setPlaying] = useState(skipIntro);
+  const enterPlay = useCallback(() => setPlaying(true), []);
+  const lastMouse = useRef<PentagonPoint | null>(null);
   const [initialCell] = useState(() => (skipIntro && parseRabbitHoleAddress(new URLSearchParams(window.location.search).get('hole'))) ||
     getDodecahedronMapCell(0));
-  const standaloneCamera = useIntroPan();
-  const camera = skipIntro ? standaloneCamera : introCamera;
 
   useEffect(() => {
     const updateViewport = () => setViewport(getViewport());
@@ -62,7 +62,12 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
   }, [skipIntro, starting]);
 
   return (
-    <main className={`${styles.viewport} ${styles.d12World}`} style={createMapStyle(settings)}>
+    <main className={`${styles.viewport} ${styles.d12World}`} style={createMapStyle(settings)}
+      onPointerMoveCapture={playing ? undefined : event => {
+        if (event.pointerType === 'mouse') lastMouse.current = { x: event.clientX, y: event.clientY };
+      }}
+      onPointerLeave={() => { lastMouse.current = null; }}
+    >
       {!skipIntro && (
         <IntroScene
           viewport={viewport}
@@ -70,13 +75,13 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
           showDots
           showChapters
           starting={starting}
-          playActive={Boolean(introCamera)}
-          onEnterPlay={setIntroCamera}
+          playActive={playing}
+          onEnterPlay={enterPlay}
         />
       )}
-      {camera && (
+      {playing && (
         <FirstPersonScene
-          camera={camera}
+          lastMouse={lastMouse}
           viewport={viewport}
           initialCell={initialCell}
           standalone={skipIntro}

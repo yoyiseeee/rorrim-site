@@ -601,6 +601,10 @@
   mix-blend-mode: multiply;
 }
 
+.d12World .introScene[data-intro-in-map] {
+  visibility: hidden;
+}
+
 .introScroller {
   position: absolute;
   inset: 0;

@@ -1,7 +1,5 @@
 import { useReducedMotion } from 'framer-motion';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { createMapProjection } from './mapProjection';
-import type { DodecahedronMapCell } from './dodecahedronMapModel';
 
 // The drag length is relative to the short edge of the viewport.
 const PULL_LENGTH = 0.36;
@@ -15,20 +13,16 @@ type Viewport = { width: number; height: number };
 type Press = { id: number; x: number; y: number };
 
 export function useMapPerspective(
-  center: DodecahedronMapCell, viewport: Viewport, enabled: boolean, dotDiameter: number, titleOpacity: number,
+  viewport: Viewport, enabled: boolean, draw: (x: number, y: number) => void,
 ) {
   const field = useRef<HTMLDivElement>(null);
-  const projection = useRef<HTMLCanvasElement>(null);
   const [phase, setPhase] = useState<Phase>('flat');
   const reduced = useReducedMotion();
   const { width, height } = viewport;
 
   useLayoutEffect(() => {
     const surface = field.current;
-    const canvas = projection.current;
-    if (!surface || !canvas || !enabled || !width || !height) return;
-    const draw = createMapProjection(canvas, { width, height }, center, dotDiameter, titleOpacity);
-    if (!draw) return;
+    if (!surface || !enabled || !width || !height) return;
     const size = Math.min(width, height);
     let press: Press | null = null;
     let frame = 0, previous = 0;
@@ -59,14 +53,7 @@ export function useMapPerspective(
       } else {
         frame = requestAnimationFrame(update);
       }
-      if (still && x === 0 && y === 0) {
-        canvas.style.removeProperty('visibility');
-      } else {
-        draw(x, y);
-        // Blend only the last subpixel of travel back into the original art.
-        canvas.style.opacity = String(Math.min(1, Math.hypot(x, y) / 0.0009));
-        canvas.style.visibility = 'visible';
-      }
+      draw(x, y);
     };
 
     function wake() {
@@ -129,9 +116,9 @@ export function useMapPerspective(
       cancelAnimationFrame(frame);
       if (press && surface.hasPointerCapture(press.id)) surface.releasePointerCapture(press.id);
       if (pulling || frame) setPhase('flat');
-      canvas.style.removeProperty('visibility');
+      if (pulling || frame) draw(0, 0);
     };
-  }, [center, dotDiameter, enabled, height, reduced, titleOpacity, width]);
+  }, [draw, enabled, height, reduced, width]);
 
-  return { field, projection, phase };
+  return { field, phase };
 }

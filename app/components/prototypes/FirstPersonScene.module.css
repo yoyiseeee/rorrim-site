@@ -1,5 +1,5 @@
+.game,
 .projection,
-.nearby,
 .field {
   position: absolute;
   inset: 0;
@@ -7,16 +7,16 @@
   height: 100%;
 }
 
-.nearby {
-  z-index: 2;
-  fill: #fff;
-  mix-blend-mode: difference;
-  pointer-events: none;
+.game {
+  z-index: 3;
+  isolation: isolate;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .projection {
   z-index: 2;
-  visibility: hidden;
+  display: block;
   pointer-events: none;
 }
 
@@ -55,13 +55,18 @@
   line-height: 1;
   opacity: 0;
   pointer-events: none;
-  transform: translateX(-50%);
+  transform: translateX(-50%) scale(var(--map-zoom, 1));
+  transform-origin: center top;
   transition: opacity 140ms ease;
   white-space: nowrap;
 }
 
-.holeHint:hover span {
+.field:not([data-d12-moving]) .holeHint:hover span {
   opacity: 1;
+}
+
+.field[data-d12-moving] .holeHint span {
+  transition: none;
 }
 
 @keyframes reveal {
@@ -74,6 +79,7 @@
   top: 0;
   left: 0;
   z-index: 6;
+  transform-origin: 0 0;
   pointer-events: none;
   mix-blend-mode: normal;
 }
@@ -93,9 +99,26 @@
   overflow: visible;
 }
 
+/* Keep the centre clickable at 10% without enlarging the artwork. */
+.dieButton::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max(100%, calc(44px / var(--map-zoom, 1)));
+  height: max(100%, calc(44px / var(--map-zoom, 1)));
+  border-radius: 50%;
+}
+
 .dieButton[aria-disabled='true'] {
   pointer-events: none;
   cursor: default;
+}
+
+.dieButton:focus-visible {
+  outline: 1px dotted #555;
+  outline-offset: 2px;
 }
 
 .dieCanvas canvas {
@@ -130,4 +153,51 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dieResult { animation: none; }
+}
+
+.game[data-custom-cursor],
+.game[data-custom-cursor] .field,
+.game[data-custom-cursor] .dieButton {
+  cursor: none;
+}
+
+.cursor {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 96px;
+  height: 96px;
+  z-index: 9;
+  transform-origin: 0 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.cursor span {
+  position: absolute;
+  inset: 0;
+  display: none;
+  transform: translate(-50%, -50%);
+  background: center / contain no-repeat;
+}
+
+.game[data-custom-cursor] .cursor,
+.cursor span:first-child {
+  display: block;
+}
+
+.field[data-dragging] ~ .cursor span:first-child,
+.die:has(.dieButton:hover) ~ .cursor span:first-child {
+  display: none;
+}
+
+.field[data-dragging] ~ .cursor span:nth-child(2) {
+  display: block;
+  transform: translate(-50%, -60%);
+}
+
+.die:has(.dieButton:hover) ~ .cursor span:nth-child(3) {
+  display: block;
+  transform: translate(-28.5%, -8.6%);
 }

@@ -1,6 +1,7 @@
-import { DODECAHEDRON_MAP_TILE, DODECAHEDRON_NET, type DodecahedronMapCell } from './dodecahedronMapModel';
+import { DODECAHEDRON_MAP_TILE, DODECAHEDRON_NET } from './dodecahedronMapModel';
 import { getIntroViewportScale, INTRO_TITLES } from './introArtworkLayout';
 import { getChapterLetters } from './introLetterArtwork';
+import type { PentagonPoint } from './pentagonPatchTopology';
 
 const MAX_TILT = 69; // degrees from the flat view
 const FOCAL_LENGTH = 1.04; // multiples of the viewport's shorter side
@@ -13,18 +14,25 @@ type Contour = Float64Array;
 
 // Subdivide the original Rorrim outlines once. Straight segments stay straight
 // under projection, while a cubic's control points cannot be projected directly.
-function traceTitles() {
+function prepareInk() {
   const contours: Contour[] = [];
+  const flat = new Path2D();
+  let reach = 0;
   for (const { edge, width } of INTRO_TITLES) {
     for (const letter of getChapterLetters(edge.chapter.id, width)) {
       const originX = edge.midpoint.x + letter.homeX;
       const originY = edge.midpoint.y + letter.homeY;
+      // Preserve the original Béziers in the flat view at all zoom levels.
+      flat.addPath(new Path2D(letter.path), new DOMMatrix()
+        .translate(originX, originY).scale(letter.inkScale));
       const points: number[] = [];
       let x = 0, y = 0;
       const add = (u: number, v: number) => {
         x = u;
         y = v;
-        points.push(originX + x * letter.inkScale, originY + y * letter.inkScale);
+        const px = originX + x * letter.inkScale, py = originY + y * letter.inkScale;
+        points.push(px, py);
+        reach = Math.max(reach, Math.abs(px), Math.abs(py));
       };
       // These are the six absolute commands in introLetterArtwork.
       for (const [, op, data] of letter.path.matchAll(/([A-Z])([^A-Z]*)/g)) {
@@ -47,48 +55,72 @@ function traceTitles() {
       }
     }
   }
-  return contours;
+  return { contours, flat, reach };
 }
 
-let outlines: Contour[] | undefined;
+let artwork: ReturnType<typeof prepareInk> | undefined;
 
-function surroundingHoles(center: DodecahedronMapCell, radius: number) {
+// Enumerate only visible copies of each of the twelve face centres. Coordinates
+// stay local to the camera, including at distant shared map addresses.
+function eachHole(center: PentagonPoint, halfW: number, halfH: number, visit: (x: number, y: number) => void) {
   const tile = DODECAHEDRON_MAP_TILE;
-  const { centerPoint: origin } = DODECAHEDRON_NET.faces[center.faceIndex];
-  const columns = Math.ceil(radius / tile.width);
-  const rows = Math.ceil(radius / tile.height);
-  const points = [];
-  for (let row = -rows; row <= rows; row++) {
-    for (let col = -columns; col <= columns; col++) {
-      for (const { centerPoint } of DODECAHEDRON_NET.faces) {
-        const x = centerPoint.x - origin.x + col * tile.width;
-        const y = centerPoint.y - origin.y + row * tile.height;
-        const distance = Math.hypot(x, y);
-        if (distance < radius) points.push({ x, y, fade: Math.min(1, (1 - distance / radius) * 3) });
-      }
+  for (const { centerPoint: p } of DODECAHEDRON_NET.faces) {
+    const firstX = Math.ceil((center.x - halfW - p.x) / tile.width);
+    const firstY = Math.ceil((center.y - halfH - p.y) / tile.height);
+    const lastX = Math.floor((center.x + halfW - p.x) / tile.width);
+    const lastY = Math.floor((center.y + halfH - p.y) / tile.height);
+    for (let col = firstX; col <= lastX; col++) {
+      const x = col * tile.width + p.x - center.x;
+      for (let row = firstY; row <= lastY; row++) visit(x, row * tile.height + p.y - center.y);
     }
   }
-  return points;
 }
 
 export function createMapProjection(
-  canvas: HTMLCanvasElement, viewport: Viewport, center: DodecahedronMapCell, dotDiameter: number, titleOpacity: number,
+  canvas: HTMLCanvasElement, viewport: Viewport, dotDiameter: number, titleOpacity: number,
 ) {
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) return;
   const { width, height } = viewport;
   const density = Math.min(Math.max(1.4, window.devicePixelRatio), Math.sqrt(PIXEL_BUDGET / (width * height)));
-  const w = Math.round(width * density), h = Math.round(height * density);
-  const scale = getIntroViewportScale(viewport);
-  const focal = FOCAL_LENGTH * Math.min(width, height) / scale;
-  const far = FAR_DISTANCE;
-  const holes = surroundingHoles(center, far);
-  const minShortRadius = Math.min(0.8 / scale, dotDiameter / 5);
-  const minLongRadius = Math.min(1.3 / scale, dotDiameter / 4);
-  const ink = titleOpacity && Math.hypot(center.x, center.y) < far ? (outlines ??= traceTitles()) : [];
-  const halfW = width / (2 * scale), halfH = height / (2 * scale);
+  const w = Math.max(1, Math.round(width * density)), h = Math.max(1, Math.round(height * density));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const fit = getIntroViewportScale(viewport);
+  const ink = titleOpacity > 0 ? (artwork ??= prepareInk()) : null;
+  const r = dotDiameter / 2;
 
-  return (pullX: number, pullY: number) => {
+  return (center: PentagonPoint, magnification: number, pullX = 0, pullY = 0) => {
+    const scale = fit * magnification;
+    const halfW = width / (2 * scale), halfH = height / (2 * scale);
+    const sx = (w / width) * scale, sy = (h / height) * scale;
+    ctx.resetTransform();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#000';
+    if (pullX === 0 && pullY === 0) {
+      if (ink && Math.abs(center.x) <= halfW + ink.reach && Math.abs(center.y) <= halfH + ink.reach) {
+        ctx.setTransform(sx, 0, 0, sy, w / 2 - center.x * sx, h / 2 - center.y * sy);
+        ctx.globalAlpha = titleOpacity;
+        ctx.fill(ink.flat);
+        ctx.globalAlpha = 1;
+      }
+      ctx.setTransform(sx, 0, 0, sy, w / 2, h / 2);
+      ctx.beginPath();
+      eachHole(center, halfW + r, halfH + r, (x, y) => {
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, 2 * Math.PI);
+      });
+      ctx.fill();
+      return;
+    }
+
+    const focal = FOCAL_LENGTH * Math.min(width, height) / scale;
+    const far = Math.max(FAR_DISTANCE, Math.min(60_000, 3 * Math.hypot(halfW, halfH)));
+    const minShortRadius = Math.min(0.8 / scale, dotDiameter / 5);
+    const minLongRadius = Math.min(1.3 / scale, dotDiameter / 4);
     const length = Math.hypot(pullX, pullY);
     const amount = Math.min(length, 1);
     const ux = length ? pullX / length : 1, uy = length ? pullY / length : 0;
@@ -96,20 +128,12 @@ export function createMapProjection(
     const zoom = 1 - CAMERA_RETREAT * amount ** 2;
     const cosine = Math.cos(angle), depth = zoom * Math.sin(angle) / focal;
     const near = Math.min(0.12, focal * cosine / (2 * Math.hypot(halfW, halfH)));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    ctx.resetTransform();
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#000';
     // The local X axis points at the near edge. Both letters and holes share
     // this vanishing point and the current hole stays at the optical centre.
-    const sx = (w / width) * scale, sy = (h / height) * scale;
     ctx.setTransform(sx * ux, sy * uy, -sx * uy, sy * ux, w / 2, h / 2);
     ctx.beginPath();
-    for (const path of ink) {
+    const visible = ink && Math.hypot(center.x, center.y) < far;
+    for (const path of visible ? ink.contours : []) {
       for (let i = 0; i < path.length; i += 2) {
         const x = path[i] - center.x, y = path[i + 1] - center.y;
         const along = x * ux + y * uy;
@@ -127,14 +151,16 @@ export function createMapProjection(
     // Local derivative of the same projection maps a circle to an ellipse.
     // Keep far silhouettes above a hairline, fading out towards the horizon.
     ctx.beginPath();
-    for (const { x, y, fade } of holes) {
+    eachHole(center, far, far, (x, y) => {
       const along = x * ux + y * uy;
       const divisor = 1 - depth * along;
-      if (divisor <= near) continue;
+      if (divisor <= near) return;
       const k = zoom / divisor;
       const u = along * cosine * k, v = (y * ux - x * uy) * k;
-      if (Math.abs(u * ux - v * uy) > halfW + 64 || Math.abs(u * uy + v * ux) > halfH + 64) continue;
-      const radius = dotDiameter * k / 2;
+      if (Math.abs(u * ux - v * uy) > halfW + 64 || Math.abs(u * uy + v * ux) > halfH + 64) return;
+      const fade = Math.min(1, (1 - Math.hypot(x, y) / far) * 3);
+      if (fade <= 0) return;
+      const radius = r * k;
       const a = Math.max(radius * cosine / divisor, minShortRadius);
       const b = Math.max(radius, minLongRadius);
       ctx.save();
@@ -142,7 +168,7 @@ export function createMapProjection(
       ctx.moveTo(1, 0);
       ctx.arc(0, 0, 1, 0, 2 * Math.PI);
       ctx.restore();
-    }
+    });
     ctx.fill();
   };
 }
