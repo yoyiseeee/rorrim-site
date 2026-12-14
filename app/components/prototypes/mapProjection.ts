@@ -1,6 +1,7 @@
-import { DODECAHEDRON_MAP_TILE, DODECAHEDRON_NET } from './dodecahedronMapModel';
+import { eachMapHole } from './dodecahedronMapModel';
 import { getIntroViewportScale, INTRO_TITLES } from './introArtworkLayout';
 import { getChapterLetters } from './introLetterArtwork';
+import type { MapExploration } from './mapExploration';
 import type { PentagonPoint } from './pentagonPatchTopology';
 
 const MAX_TILT = 69; // degrees from the flat view
@@ -11,17 +12,17 @@ const PIXEL_BUDGET = 6_000_000;
 
 type Viewport = { width: number; height: number };
 type Contour = Float64Array;
+type TitleInk = { flat: Path2D; contours: Contour[]; reach: number };
 
 // Subdivide the original Rorrim outlines once. Straight segments stay straight
 // under projection, while a cubic's control points cannot be projected directly.
 function prepareInk() {
-  const contours: Contour[] = [];
-  const flat = new Path2D();
-  let reach = 0;
-  for (const { edge, width } of INTRO_TITLES) {
+  return new Map(INTRO_TITLES.map(({ edge, width }) => {
+    const contours: Contour[] = [];
+    const flat = new Path2D();
+    let reach = 0;
     for (const letter of getChapterLetters(edge.chapter.id, width)) {
-      const originX = edge.midpoint.x + letter.homeX;
-      const originY = edge.midpoint.y + letter.homeY;
+      const { homeX: originX, homeY: originY } = letter;
       // Preserve the original Béziers in the flat view at all zoom levels.
       flat.addPath(new Path2D(letter.path), new DOMMatrix()
         .translate(originX, originY).scale(letter.inkScale));
@@ -32,7 +33,7 @@ function prepareInk() {
         y = v;
         const px = originX + x * letter.inkScale, py = originY + y * letter.inkScale;
         points.push(px, py);
-        reach = Math.max(reach, Math.abs(px), Math.abs(py));
+        reach = Math.max(reach, Math.hypot(px, py));
       };
       // These are the six absolute commands in introLetterArtwork.
       for (const [, op, data] of letter.path.matchAll(/([A-Z])([^A-Z]*)/g)) {
@@ -54,30 +55,15 @@ function prepareInk() {
         }
       }
     }
-  }
-  return { contours, flat, reach };
+    return [edge.chapter.id, { contours, flat, reach }] as const;
+  }));
 }
 
 let artwork: ReturnType<typeof prepareInk> | undefined;
 
-// Enumerate only visible copies of each of the twelve face centres. Coordinates
-// stay local to the camera, including at distant shared map addresses.
-function eachHole(center: PentagonPoint, halfW: number, halfH: number, visit: (x: number, y: number) => void) {
-  const tile = DODECAHEDRON_MAP_TILE;
-  for (const { centerPoint: p } of DODECAHEDRON_NET.faces) {
-    const firstX = Math.ceil((center.x - halfW - p.x) / tile.width);
-    const firstY = Math.ceil((center.y - halfH - p.y) / tile.height);
-    const lastX = Math.floor((center.x + halfW - p.x) / tile.width);
-    const lastY = Math.floor((center.y + halfH - p.y) / tile.height);
-    for (let col = firstX; col <= lastX; col++) {
-      const x = col * tile.width + p.x - center.x;
-      for (let row = firstY; row <= lastY; row++) visit(x, row * tile.height + p.y - center.y);
-    }
-  }
-}
-
 export function createMapProjection(
   canvas: HTMLCanvasElement, viewport: Viewport, dotDiameter: number, titleOpacity: number,
+  exploration: MapExploration,
 ) {
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) return;
@@ -89,7 +75,27 @@ export function createMapProjection(
     canvas.height = h;
   }
   const fit = getIntroViewportScale(viewport);
-  const ink = titleOpacity > 0 ? (artwork ??= prepareInk()) : null;
+  const ink = artwork ??= prepareInk();
+  const groupReach = Math.max(...INTRO_TITLES.map(t => Math.hypot(t.edge.midpoint.x, t.edge.midpoint.y))) +
+    Math.max(...Array.from(ink.values(), t => t.reach));
+
+  // A chapter always carries its own Intro outline and size into its new slot.
+  function titles(center: PentagonPoint, halfW: number, halfH: number,
+    draw: (x: number, y: number, art: TitleInk, alpha: number) => void) {
+    if (!titleOpacity) return;
+    for (const unit of exploration.units.values()) {
+      const dx = unit.cell.x - center.x, dy = unit.cell.y - center.y;
+      if (Math.abs(dx) > halfW + groupReach || Math.abs(dy) > halfH + groupReach) continue;
+      for (let slot = 0; slot < unit.titles.length; slot++) {
+        const chapter = unit.titles[slot];
+        if (!chapter) continue;
+        const alpha = exploration.opacity(unit, slot);
+        if (!alpha) continue;
+        const { x, y } = INTRO_TITLES[slot].edge.midpoint;
+        draw(dx + x, dy + y, ink.get(chapter)!, titleOpacity * alpha);
+      }
+    }
+  }
   const r = dotDiameter / 2;
 
   return (center: PentagonPoint, magnification: number, pullX = 0, pullY = 0) => {
@@ -101,15 +107,16 @@ export function createMapProjection(
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#000';
     if (pullX === 0 && pullY === 0) {
-      if (ink && Math.abs(center.x) <= halfW + ink.reach && Math.abs(center.y) <= halfH + ink.reach) {
-        ctx.setTransform(sx, 0, 0, sy, w / 2 - center.x * sx, h / 2 - center.y * sy);
-        ctx.globalAlpha = titleOpacity;
-        ctx.fill(ink.flat);
-        ctx.globalAlpha = 1;
-      }
+      titles(center, halfW, halfH, (x, y, art, alpha) => {
+        if (Math.abs(x) > halfW + art.reach || Math.abs(y) > halfH + art.reach) return;
+        ctx.setTransform(sx, 0, 0, sy, w / 2 + x * sx, h / 2 + y * sy);
+        ctx.globalAlpha = alpha;
+        ctx.fill(art.flat);
+      });
+      ctx.globalAlpha = 1;
       ctx.setTransform(sx, 0, 0, sy, w / 2, h / 2);
       ctx.beginPath();
-      eachHole(center, halfW + r, halfH + r, (x, y) => {
+      eachMapHole(center, halfW + r, halfH + r, (x, y) => {
         ctx.moveTo(x + r, y);
         ctx.arc(x, y, r, 0, 2 * Math.PI);
       });
@@ -131,27 +138,36 @@ export function createMapProjection(
     // The local X axis points at the near edge. Both letters and holes share
     // this vanishing point and the current hole stays at the optical centre.
     ctx.setTransform(sx * ux, sy * uy, -sx * uy, sy * ux, w / 2, h / 2);
-    ctx.beginPath();
-    const visible = ink && Math.hypot(center.x, center.y) < far;
-    for (const path of visible ? ink.contours : []) {
-      for (let i = 0; i < path.length; i += 2) {
-        const x = path[i] - center.x, y = path[i + 1] - center.y;
-        const along = x * ux + y * uy;
-        const k = zoom / Math.max(near, 1 - depth * along);
-        const u = along * cosine * k, v = (y * ux - x * uy) * k;
-        if (!i) ctx.moveTo(u, v);
-        else ctx.lineTo(u, v);
+    titles(center, far, far, (dx, dy, art, alpha) => {
+      const distance = Math.hypot(dx, dy);
+      const along = dx * ux + dy * uy, across = dy * ux - dx * uy;
+      const maxDepth = 1 - depth * (along - art.reach);
+      if (distance >= far || maxDepth <= near) return;
+      // Reject a whole title outside the perspective frustum before tracing it.
+      const u = along * cosine * zoom, v = across * zoom;
+      if (Math.abs(u * ux - v * uy) > halfW * maxDepth + art.reach ||
+          Math.abs(u * uy + v * ux) > halfH * maxDepth + art.reach) return;
+      ctx.beginPath();
+      for (const path of art.contours) {
+        for (let i = 0; i < path.length; i += 2) {
+          const x = path[i] + dx, y = path[i + 1] + dy;
+          const t = x * ux + y * uy;
+          const k = zoom / Math.max(near, 1 - depth * t);
+          const px = t * cosine * k, py = (y * ux - x * uy) * k;
+          if (!i) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
       }
-      ctx.closePath();
-    }
-    ctx.globalAlpha = titleOpacity;
-    ctx.fill();
-    ctx.globalAlpha = 1;
+      ctx.globalAlpha = alpha * Math.min(1, (1 - distance / far) * 3);
+      ctx.fill();
+    });
 
+    ctx.globalAlpha = 1;
     // Local derivative of the same projection maps a circle to an ellipse.
     // Keep far silhouettes above a hairline, fading out towards the horizon.
     ctx.beginPath();
-    eachHole(center, far, far, (x, y) => {
+    eachMapHole(center, far, far, (x, y) => {
       const along = x * ux + y * uy;
       const divisor = 1 - depth * along;
       if (divisor <= near) return;

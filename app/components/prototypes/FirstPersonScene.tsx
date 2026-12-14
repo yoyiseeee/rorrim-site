@@ -4,9 +4,10 @@ import dynamic from 'next/dynamic';
 import { useMotionValue, useReducedMotion } from 'framer-motion';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
-import { findDodecahedronRollDestination, type DodecahedronMapCell } from './dodecahedronMapModel';
+import type { DodecahedronMapCell } from './dodecahedronMapModel';
 import { getIntroViewportScale } from './introArtworkLayout';
 import MapCursor from './MapCursor';
+import { createMapExploration } from './mapExploration';
 import { createMapNavigation, wheelDistance } from './mapNavigation';
 import { createMapProjection } from './mapProjection';
 import type { PentagonPoint } from './pentagonPatchTopology';
@@ -26,6 +27,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
   modelScale: number;
 }) {
   const [navigation] = useState(() => createMapNavigation(initialCell));
+  const [exploration] = useState(() => createMapExploration(initialCell, !standalone));
   const [current, setCurrent] = useState(initialCell);
   const [moving, setMoving] = useState(false);
   const [flying, setFlying] = useState(false);
@@ -49,9 +51,9 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
 
   useLayoutEffect(() => {
     if (!canvas.current || !width || !height) return;
-    renderer.current = createMapProjection(canvas.current, { width, height }, dotDiameter, standalone ? 0 : titleOpacity);
+    renderer.current = createMapProjection(canvas.current, { width, height }, dotDiameter, titleOpacity, exploration);
     paint();
-  }, [width, height, dotDiameter, standalone, titleOpacity, paint]);
+  }, [width, height, dotDiameter, exploration, titleOpacity, paint]);
 
   useEffect(() => {
     if (!standalone) return;
@@ -72,19 +74,27 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
         game.current?.style.setProperty('--map-zoom', String(navigation.zoom));
         zoom.set(navigation.zoom);
       }
+      // Only a completed throw discovers a new unit. Passing through a dot,
+      // snapping to it or tilting the view never changes the explored map.
+      if (done && rolling.current) {
+        rolling.current = false;
+        exploration.arrive(navigation.cell, now);
+        setCurrent(navigation.cell);
+      }
+      const revealing = exploration.advance(now, Boolean(reduced));
       paint();
-      if (!done) {
+      if (!done || revealing) {
         frame.current = requestAnimationFrame(tick);
         return;
       }
       frame.current = 0;
-      rolling.current = false;
-      setResult(last => last?.address === navigation.cell.address ? last : null);
-      setCurrent(navigation.cell);
+      const arrived = navigation.cell;
+      setResult(last => last?.address === arrived.address ? last : null);
+      setCurrent(arrived);
       setMoving(false);
     };
     frame.current = requestAnimationFrame(tick);
-  }, [navigation, paint, reduced, zoom]);
+  }, [exploration, navigation, paint, reduced, zoom]);
 
   useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
 
@@ -123,22 +133,20 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
   }, [height, looking, navigation, startMotion, viewport, width]);
 
   function startThrow() {
-    if (rolling.current || looking || frame.current) return false;
+    if (rolling.current || looking || frame.current) return null;
+    const next = exploration.choose(current);
+    if (!next) return null;
     rolling.current = true;
     setResult(null);
     setFlying(true);
-    return true;
+    return next;
   }
 
-  function land(faceIndex: number) {
-    const next = findDodecahedronRollDestination(navigation.position, faceIndex);
+  function land(next: DodecahedronMapCell) {
     setFlying(false);
     setResult(next);
-    if (next.address === current.address) rolling.current = false;
-    else {
-      navigation.roll(next);
-      startMotion();
-    }
+    navigation.roll(next);
+    startMotion();
   }
 
   return (
@@ -154,6 +162,9 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
         data-d12-moving={looking || flying || moving || undefined}
         data-rabbit-hole={current.address}
         data-chapter={current.chapter}
+        data-roll-count={exploration.rolls}
+        data-map-radius={exploration.radius}
+        data-map-titles={exploration.units.get(current.address)?.titles.join(',') || undefined}
         role="region"
         aria-label={`第一人称，当前落点为${chapterLabel}，上下键缩放，滚动平移，左右键切换落点，拖动改变视角`}
         tabIndex={0}

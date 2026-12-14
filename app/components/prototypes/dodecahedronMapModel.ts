@@ -41,7 +41,7 @@ function unfoldDodecahedron() {
   const centerPoint = { x: 0, y: 0 };
   const root = { faceIndex: ROOT_FACE, centerPoint, radius, vertices: getPentagonVertices(centerPoint, radius, 0), chapters: faceChapters[ROOT_FACE] };
   const placements = new Map<number, MapFace>([[ROOT_FACE, root]]);
-  const foldLines: ReturnType<typeof getEdge>[] = [];
+  const foldLines: (ReturnType<typeof getEdge> & { from: number; to: number })[] = [];
 
   const attach = (from: number, to: number) => {
     const parent = placements.get(from)!;
@@ -50,7 +50,7 @@ function unfoldDodecahedron() {
     const childEdge = chapters.findIndex((chapter) => DODECAHEDRON_FACES[to].neighbors[chapter] === from);
     const placement = placeNeighborPentagon(parent, parentEdge, to, childEdge);
     placements.set(to, { faceIndex: to, centerPoint: placement.center, radius, vertices: placement.vertices, chapters });
-    foldLines.push(getEdge(parent.vertices, parentEdge));
+    foldLines.push({ ...getEdge(parent.vertices, parentEdge), from, to });
   };
 
   // Unfold the two opposite faces with their five neighbors, joined by one physical crease.
@@ -132,12 +132,19 @@ export function findDodecahedronRollDestination(point: PentagonPoint, faceIndex:
   return getDodecahedronMapCell(faceIndex, column, row);
 }
 
-export function rollDodecahedron() {
-  // Reject the four trailing 32-bit values so each face has exactly 1/12 probability.
-  const count = DODECAHEDRON_FACES.length;
-  const limit = Math.floor(2 ** 32 / count) * count;
-  const sample = new Uint32Array(1);
-  do crypto.getRandomValues(sample);
-  while (sample[0] >= limit);
-  return sample[0] % count;
+// Enumerate the same repeated plane for drawing, picking and discovery.
+// Pass local offsets without allocating a cell object per dot per frame.
+export function eachMapHole(center: PentagonPoint, halfW: number, halfH: number,
+  visit: (x: number, y: number, face: number, column: number, row: number) => void) {
+  const tile = DODECAHEDRON_MAP_TILE;
+  for (const { centerPoint: p, faceIndex } of DODECAHEDRON_NET.faces) {
+    const firstX = Math.ceil((center.x - halfW - p.x) / tile.width);
+    const firstY = Math.ceil((center.y - halfH - p.y) / tile.height);
+    const lastX = Math.floor((center.x + halfW - p.x) / tile.width);
+    const lastY = Math.floor((center.y + halfH - p.y) / tile.height);
+    for (let col = firstX; col <= lastX; col++) {
+      const x = col * tile.width + p.x - center.x;
+      for (let row = firstY; row <= lastY; row++) visit(x, row * tile.height + p.y - center.y, faceIndex, col, row);
+    }
+  }
 }

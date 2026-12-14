@@ -8,14 +8,14 @@ import { createDieMesh } from './d12DieMesh';
 import {
   CAMERA_DISTANCE, FACE_UP, REST_RADIUS, THROW_SECONDS, chooseThrow, makeThrow, readUpperFace, type ThrowSeed,
 } from './d12ThrowMotion';
-import { rollDodecahedron } from './dodecahedronMapModel';
+import type { DodecahedronMapCell } from './dodecahedronMapModel';
 import { D12_FACE_CHAPTERS } from './dodecahedronTopology';
 import { getIntroViewportScale } from './introArtworkLayout';
 import { MAX_ZOOM } from './mapNavigation';
 import styles from './FirstPersonScene.module.css';
 
 type Viewport = { width: number; height: number };
-type Cast = { seed: ThrowSeed; face: number };
+type Cast = { seed: ThrowSeed; destination: DodecahedronMapCell };
 
 function fitDie(viewport: Viewport, path: ReturnType<typeof makeThrow> | null,
   endX: number, endY: number, radius: number, zoom: number) {
@@ -94,8 +94,8 @@ export default function D12Throw({
   flying: boolean;
   blocked: boolean;
   showResult: boolean;
-  onStart: () => boolean;
-  onLand: (face: number) => void;
+  onStart: () => DodecahedronMapCell | null;
+  onLand: (cell: DodecahedronMapCell) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
@@ -162,7 +162,9 @@ export default function D12Throw({
       const animate = (now: number) => {
         start.current ??= now - path.entry * 1000;
         const time = reducedMotion || !view.supported ? THROW_SECONDS : (now - start.current) / 1000;
-        path.pose(time, cast.face, position, quaternion);
+        const face = cast.destination.faceIndex;
+        path.pose(time, face, position, quaternion);
+        if (time >= THROW_SECONDS && readUpperFace(quaternion) !== face) quaternion.copy(FACE_UP[face]);
         const projection = radius * CAMERA_DISTANCE / (CAMERA_DISTANCE - position.z);
         const x = width / 2 + position.x * projection;
         const y = height / 2 - position.y * projection;
@@ -170,7 +172,7 @@ export default function D12Throw({
         place(zoom.get(), x - endX, y - endY, lead * lead);
         view.draw(viewport, x, y);
         if (time < THROW_SECONDS) frame = requestAnimationFrame(animate);
-        else finish(readUpperFace(quaternion));
+        else finish(cast.destination);
       };
       animate(performance.now());
     } else {
@@ -197,9 +199,11 @@ export default function D12Throw({
   }, [cast, faceIndex, flying, radius, reducedMotion, scale, view, viewport, zoom]);
 
   function throwDie() {
-    if (!view || blocked || flying || !onStart()) return;
+    if (!view || blocked || flying) return;
+    const destination = onStart();
+    if (!destination) return;
     start.current = null;
-    setCast({ seed: chooseThrow(cast?.seed.side), face: rollDodecahedron() });
+    setCast({ seed: chooseThrow(cast?.seed.side), destination });
   }
 
   return (
