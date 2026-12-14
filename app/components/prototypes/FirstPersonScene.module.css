@@ -86,6 +86,7 @@
 
 .dieButton {
   position: absolute;
+  z-index: 1;
   left: 0;
   border: 0;
   padding: 0;
@@ -135,8 +136,17 @@
   place-items: center;
   height: 100%;
   background: white;
+  transform: var(--die-plane, none);
   font: 32px Rorrim, sans-serif;
   clip-path: polygon(20.61% 9.55%, 79.39% 9.55%, 97.55% 65.45%, 50% 100%, 2.45% 65.45%);
+}
+
+.dieCaption {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  transform: var(--die-plane, none);
 }
 
 .dieResult {

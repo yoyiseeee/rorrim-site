@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import * as THREE from 'three';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
 import { createDieMesh } from './d12DieMesh';
+import { projectRestingDie } from './d12ViewProjection';
 import {
   CAMERA_DISTANCE, FACE_UP, REST_RADIUS, THROW_SECONDS, chooseThrow, makeThrow, readUpperFace, type ThrowSeed,
 } from './d12ThrowMotion';
@@ -12,6 +13,7 @@ import type { DodecahedronMapCell } from './dodecahedronMapModel';
 import { D12_FACE_CHAPTERS } from './dodecahedronTopology';
 import { getIntroViewportScale } from './introArtworkLayout';
 import { MAX_ZOOM } from './mapNavigation';
+import type { MapCamera } from './mapCamera';
 import styles from './FirstPersonScene.module.css';
 
 type Viewport = { width: number; height: number };
@@ -47,6 +49,7 @@ function fitDie(viewport: Viewport, path: ReturnType<typeof makeThrow> | null,
 
 function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLDivElement) {
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 80);
+  const tilted = new THREE.Camera();
   camera.position.z = CAMERA_DISTANCE;
   const scene = new THREE.Scene();
   scene.add(die.mesh);
@@ -59,10 +62,10 @@ function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLD
   }
   let crop = 0;
   function resize({ width, height }: Viewport, radius: number) {
-    if (!renderer) return;
     camera.fov = 2 * Math.atan(height / (2 * radius * CAMERA_DISTANCE)) * 180 / Math.PI;
     const offAxis = Math.max(width, height) / (2 * radius * CAMERA_DISTANCE);
     crop = Math.ceil(5.5 * radius * Math.hypot(1, offAxis));
+    if (!renderer) return;
     const pixels = Math.min(896, Math.ceil(crop * Math.max(1.5, window.devicePixelRatio)));
     if (renderer.domElement.width !== pixels) renderer.setSize(pixels, pixels, false);
     renderer.domElement.style.width = renderer.domElement.style.height = crop + 'px';
@@ -76,6 +79,15 @@ function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLD
   }
   return {
     mesh: die.mesh, supported: Boolean(renderer), resize, draw,
+    get crop() { return crop; },
+    supportHeight: die.supportHeight,
+    drawTilt(clip: THREE.Matrix4) {
+      // The projection is in local coordinates around the die's centre.
+      tilted.position.copy(die.mesh.position);
+      tilted.projectionMatrix.copy(clip);
+      tilted.projectionMatrixInverse.copy(clip).invert();
+      renderer?.render(scene, tilted);
+    },
     dispose() {
       renderer?.domElement.remove();
       renderer?.dispose();
@@ -85,9 +97,10 @@ function createView(die: Awaited<ReturnType<typeof createDieMesh>>, mount: HTMLD
 }
 
 export default function D12Throw({
-  viewport, zoom, modelScale, faceIndex, flying, blocked, showResult, onStart, onLand,
+  viewport, camera, zoom, modelScale, faceIndex, flying, blocked, showResult, onStart, onLand,
 }: {
   viewport: Viewport;
+  camera: MotionValue<MapCamera>;
   zoom: MotionValue<number>;
   modelScale: number;
   faceIndex: number;
@@ -153,10 +166,18 @@ export default function D12Throw({
       const shiftY = side === 'top' ? -extra : side === 'bottom' ? extra : 0;
       const x = aimX * (1 - lead) + (endX + dx + shiftX) * lead;
       const y = aimY * (1 - lead) + (endY + dy + shiftY) * lead;
-      host.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${magnification})`;
+      return { x, y };
+    };
+    const transform = (x: number, y: number, size: number) => {
+      host.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${size})`;
+    };
+    const placeFlat = (size: number) => {
+      const { x, y } = place(size);
+      transform(x, y, size);
     };
     // A stationary die is composited during a zoom without WebGL redraws.
-    const unsubscribe = zoom.on('change', place);
+    const unsubscribe = zoom.on('change', placeFlat);
+    let stopTilt: (() => void) | undefined;
 
     if (flying && cast && path) {
       const animate = (now: number) => {
@@ -169,7 +190,9 @@ export default function D12Throw({
         const x = width / 2 + position.x * projection;
         const y = height / 2 - position.y * projection;
         const lead = Math.max(0, (path.impact - time) / (path.impact - path.entry));
-        place(zoom.get(), x - endX, y - endY, lead * lead);
+        const size = zoom.get();
+        const aim = place(size, x - endX, y - endY, lead * lead);
+        transform(aim.x, aim.y, size);
         view.draw(viewport, x, y);
         if (time < THROW_SECONDS) frame = requestAnimationFrame(animate);
         else finish(cast.destination);
@@ -177,7 +200,28 @@ export default function D12Throw({
       animate(performance.now());
     } else {
       position.set((endX - width / 2) / radius, (height / 2 - endY) / radius, 0);
-      place(zoom.get());
+      const original = { x: endX - width / 2, y: endY - height / 2 };
+      const drawResting = () => {
+        const tilt = camera.get();
+        const size = zoom.get();
+        if (!tilt) {
+          host.style.removeProperty('--die-plane');
+          placeFlat(size);
+          view.draw(viewport, endX, endY);
+          return;
+        }
+        const aim = place(size);
+        const anchor = { x: aim.x - width / 2, y: aim.y - height / 2 };
+        const pose = projectRestingDie(tilt, anchor, original, radius, view.supportHeight(), size, view.crop);
+        if (!pose) {
+          transform(0, 0, 0);
+          return;
+        }
+        transform(width / 2 + pose.x, height / 2 + pose.y, pose.scale);
+        host.style.setProperty('--die-plane', 'matrix3d(' + pose.caption.elements.join(',') + ')');
+        view.drawTilt(pose.clip);
+      };
+      stopTilt = camera.on('change', drawResting);
       // Keep the existing navigator response to a manual map move.
       const target = FACE_UP[faceIndex];
       if (!initialized.current || reducedMotion || !view.supported) quaternion.copy(target);
@@ -188,15 +232,16 @@ export default function D12Throw({
           quaternion.slerp(target, 0.22);
           frame = requestAnimationFrame(turn);
         }
-        view.draw(viewport, endX, endY);
+        drawResting();
       };
       turn();
     }
     return () => {
       unsubscribe();
+      stopTilt?.();
       cancelAnimationFrame(frame);
     };
-  }, [cast, faceIndex, flying, radius, reducedMotion, scale, view, viewport, zoom]);
+  }, [camera, cast, faceIndex, flying, radius, reducedMotion, scale, view, viewport, zoom]);
 
   function throwDie() {
     if (!view || blocked || flying) return;
@@ -221,7 +266,7 @@ export default function D12Throw({
         <div ref={mount} className={styles.dieCanvas} aria-hidden="true" />
         {view && !view.supported && <span className={styles.dieFallback}>{d12ChapterNumberAssets[chapter].number}</span>}
       </button>
-      <div aria-live="polite">
+      <div className={styles.dieCaption} aria-live="polite">
         {showResult && !flying && (
           <span className={styles.dieResult} data-d12-result={faceIndex + 1}
             style={{ top: radius + 6 }}>{label}</span>

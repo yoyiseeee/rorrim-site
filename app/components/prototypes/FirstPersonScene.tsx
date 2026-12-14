@@ -7,6 +7,7 @@ import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
 import type { DodecahedronMapCell } from './dodecahedronMapModel';
 import { getIntroViewportScale } from './introArtworkLayout';
 import MapCursor from './MapCursor';
+import { mapCamera, type MapCamera } from './mapCamera';
 import { createMapExploration } from './mapExploration';
 import { createMapNavigation, wheelDistance } from './mapNavigation';
 import { createMapProjection } from './mapProjection';
@@ -33,6 +34,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
   const [flying, setFlying] = useState(false);
   const [result, setResult] = useState<DodecahedronMapCell | null>(null);
   const zoom = useMotionValue(1);
+  const camera = useMotionValue<MapCamera>(null);
   const reduced = useReducedMotion();
   const frame = useRef(0);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -42,8 +44,10 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
   const { width, height } = viewport;
 
   const paint = useCallback((pullX = 0, pullY = 0) => {
-    renderer.current?.(navigation.position, navigation.zoom, pullX, pullY);
-  }, [navigation]);
+    const view = mapCamera(width, height, pullX, pullY);
+    renderer.current?.(navigation.position, navigation.zoom, view);
+    camera.set(view);
+  }, [camera, height, navigation, width]);
 
   const { field, phase } = useMapPerspective(viewport, !flying && !moving, paint);
   const looking = phase !== 'flat';
@@ -176,6 +180,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
       </div>
       <D12Throw
         viewport={viewport}
+        camera={camera}
         zoom={zoom}
         modelScale={modelScale}
         faceIndex={result?.faceIndex ?? current.faceIndex}

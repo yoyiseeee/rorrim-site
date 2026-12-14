@@ -63,8 +63,18 @@ export async function createDieMesh() {
   map.anisotropy = 4;
   const material = new THREE.MeshBasicMaterial({ map });
   const mesh = new THREE.Mesh(geometry, material);
+  const down = new THREE.Vector3();
+  const inverse = new THREE.Quaternion();
+  const normalization = 1 / vertices[0].point.length();
   return {
     mesh,
+    // The lowest vertex also gives the correct support during a face change.
+    supportHeight() {
+      down.set(0, 0, -1).applyQuaternion(inverse.copy(mesh.quaternion).invert());
+      let lowest = 0;
+      for (const vertex of vertices) lowest = Math.max(lowest, vertex.point.dot(down));
+      return lowest * normalization;
+    },
     dispose() {
       geometry.dispose();
       map.dispose();

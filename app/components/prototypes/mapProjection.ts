@@ -1,12 +1,10 @@
 import { eachMapHole } from './dodecahedronMapModel';
 import { getIntroViewportScale, INTRO_TITLES } from './introArtworkLayout';
 import { getChapterLetters } from './introLetterArtwork';
+import type { MapCamera } from './mapCamera';
 import type { MapExploration } from './mapExploration';
 import type { PentagonPoint } from './pentagonPatchTopology';
 
-const MAX_TILT = 69; // degrees from the flat view
-const FOCAL_LENGTH = 1.04; // multiples of the viewport's shorter side
-const CAMERA_RETREAT = 0.26; // reduction in centre scale at full tilt
 const FAR_DISTANCE = 15_000; // in design pixels, relative to the current hole
 const PIXEL_BUDGET = 6_000_000;
 
@@ -98,15 +96,18 @@ export function createMapProjection(
   }
   const r = dotDiameter / 2;
 
-  return (center: PentagonPoint, magnification: number, pullX = 0, pullY = 0) => {
+  return (center: PentagonPoint, magnification: number, camera: MapCamera) => {
     const scale = fit * magnification;
     const halfW = width / (2 * scale), halfH = height / (2 * scale);
     const sx = (w / width) * scale, sy = (h / height) * scale;
     ctx.resetTransform();
+    ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#000';
-    if (pullX === 0 && pullY === 0) {
+    // Each title is one white difference layer. Keep the original nonzero
+    // winding inside the Rorrim glyphs (some strokes cross themselves).
+    ctx.globalCompositeOperation = 'difference';
+    if (!camera) {
       titles(center, halfW, halfH, (x, y, art, alpha) => {
         if (Math.abs(x) > halfW + art.reach || Math.abs(y) > halfH + art.reach) return;
         ctx.setTransform(sx, 0, 0, sy, w / 2 + x * sx, h / 2 + y * sy);
@@ -124,16 +125,12 @@ export function createMapProjection(
       return;
     }
 
-    const focal = FOCAL_LENGTH * Math.min(width, height) / scale;
+    const { ux, uy, zoom, cosine } = camera;
+    const focal = camera.focal / scale;
+    const depth = camera.depth * scale;
     const far = Math.max(FAR_DISTANCE, Math.min(60_000, 3 * Math.hypot(halfW, halfH)));
     const minShortRadius = Math.min(0.8 / scale, dotDiameter / 5);
     const minLongRadius = Math.min(1.3 / scale, dotDiameter / 4);
-    const length = Math.hypot(pullX, pullY);
-    const amount = Math.min(length, 1);
-    const ux = length ? pullX / length : 1, uy = length ? pullY / length : 0;
-    const angle = amount * MAX_TILT * Math.PI / 180;
-    const zoom = 1 - CAMERA_RETREAT * amount ** 2;
-    const cosine = Math.cos(angle), depth = zoom * Math.sin(angle) / focal;
     const near = Math.min(0.12, focal * cosine / (2 * Math.hypot(halfW, halfH)));
     // The local X axis points at the near edge. Both letters and holes share
     // this vanishing point and the current hole stays at the optical centre.
@@ -160,7 +157,7 @@ export function createMapProjection(
         ctx.closePath();
       }
       ctx.globalAlpha = alpha * Math.min(1, (1 - distance / far) * 3);
-      ctx.fill();
+      ctx.fill('nonzero');
     });
 
     ctx.globalAlpha = 1;
