@@ -16,6 +16,7 @@ const REVEAL_MS = TITLE_INTERVAL_MS * (CHAPTERS.length - 1) + TITLE_FADE_MS;
 
 type Unit = {
   cell: DodecahedronMapCell;
+  step: number;
   titles: (ChapterId | null)[];
 };
 
@@ -49,6 +50,7 @@ function ease(value: number) {
 
 export function createMapExploration(origin: DodecahedronMapCell, showOrigin = true) {
   const units = new Map<string, Unit>();
+  const found = new Set<ChapterId>();
   const recent: ChapterId[] = [];
   const retiring = new Map<Unit, { slot: number; start: number }>();
   // A URL may start on an outer face. Its one-step neighbourhood can contain
@@ -62,7 +64,7 @@ export function createMapExploration(origin: DodecahedronMapCell, showOrigin = t
   function add(cell: DodecahedronMapCell, visible: boolean) {
     const top = CHAPTERS.indexOf(cell.chapter);
     const titles = visible ? CHAPTERS.map((_, i) => CHAPTERS[(top + i) % CHAPTERS.length]) : [];
-    const unit = { cell, titles };
+    const unit = { cell, step: units.size, titles };
     units.set(cell.address, unit);
 
     // A crease joins two specific faces in the same copy of the net.
@@ -122,8 +124,10 @@ export function createMapExploration(origin: DodecahedronMapCell, showOrigin = t
     choose,
     get radius() { return radius; },
     get rolls() { return units.size - 1; },
+    get chaptersFound() { return found.size; },
     arrive(cell: DodecahedronMapCell, now: number) {
       if (units.has(cell.address)) return;
+      found.add(cell.chapter);
       recent.push(cell.chapter);
       if (recent.length >= COVERAGE) recent.shift();
       revealing = add(cell, true);

@@ -4,6 +4,25 @@ import { getDodecahedronMapCell as cell } from '../app/components/prototypes/dod
 import { D12_FACE_CHAPTERS, DODECAHEDRON_EDGE_CHAPTERS as chapters } from '../app/components/prototypes/dodecahedronTopology';
 import { createMapExploration } from '../app/components/prototypes/mapExploration';
 
+test('the origin is step zero, only throws count and each hole keeps its original step', () => {
+  const home = cell(0), first = cell(1), second = cell(2), repeat = cell(6);
+  const map = createMapExploration(home);
+  const step = (hole: typeof home) => map.units.get(hole.address)?.step;
+  assert.equal(step(home), 0);
+  assert.equal(step(first), undefined);
+  assert.equal(map.chaptersFound, 0);
+  map.arrive(first, 0);
+  assert.equal(step(first), 1);
+  assert.equal(map.chaptersFound, 1);
+  map.arrive(second, 1000);
+  map.arrive(repeat, 2000);
+  map.arrive(first, 3000);
+  assert.equal(step(first), 1);
+  assert.equal(step(repeat), 3);
+  assert.equal(map.rolls, 3);
+  assert.equal(map.chaptersFound, 2);
+});
+
 test('the first six holes include the origin and expand only above half', () => {
   const map = createMapExploration(cell(0));
   const radius = map.radius;
@@ -61,6 +80,8 @@ test('all twelve origins, manual detours, distinct addresses and sliding twelve-
       map.advance(i, true);
       assert.equal(map.units.get(next.address)?.titles[0], next.chapter);
       history.push(next.chapter);
+      assert.equal(map.units.get(next.address)?.step, i + 1);
+      assert.equal(map.chaptersFound, new Set(history).size);
       if (history.length >= 12) {
         const recent = history.slice(-12);
         assert.equal(new Set(recent).size, 5);

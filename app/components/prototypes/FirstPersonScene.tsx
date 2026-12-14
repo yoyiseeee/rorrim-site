@@ -7,6 +7,7 @@ import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
 import type { DodecahedronMapCell } from './dodecahedronMapModel';
 import { getIntroViewportScale } from './introArtworkLayout';
 import MapCursor from './MapCursor';
+import MapHud, { MapHudTrigger } from './MapHud';
 import { mapCamera, type MapCamera } from './mapCamera';
 import { createMapExploration } from './mapExploration';
 import { createMapNavigation, wheelDistance } from './mapNavigation';
@@ -177,6 +178,8 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
         <span aria-hidden="true" className={styles.holeHint}>
           <span>{chapterLabel}</span>
         </span>
+        {/* A moved edge can retain stale :hover in WebKit until the next mouse event. */}
+        <MapHudTrigger key={width} />
       </div>
       <D12Throw
         viewport={viewport}
@@ -190,6 +193,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
         onStart={startThrow}
         onLand={land}
       />
+      <MapHud current={current} exploration={exploration} zoom={zoom} />
       <MapCursor lastMouse={lastMouse} zoom={zoom} />
     </div>
   );
