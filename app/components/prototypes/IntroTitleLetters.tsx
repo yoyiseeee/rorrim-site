@@ -3,13 +3,7 @@
 import { animate, useMotionValueEvent, type MotionValue } from 'framer-motion';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { INTRO_CHAPTER_FRAME_MARGIN, INTRO_STAGE_CENTER, INTRO_TITLES, INTRO_UNIT_HEIGHT } from './introArtworkLayout';
-import {
-  INTRO_LETTER_ARTWORK,
-  INTRO_LETTER_EM,
-  INTRO_NUMBER_EM,
-  RORRIM_GLYPHS,
-  RORRIM_UNITS_PER_EM,
-} from './introLetterArtwork';
+import { getChapterLetters } from './introLetterArtwork';
 import {
   createIntroLetterBody,
   lettersOverlap,
@@ -43,25 +37,6 @@ type LetterRun = {
   previousTime: number;
   stillFrames: number;
 };
-
-function getChapterLetters(chapter: ChapterId, width: number) {
-  const artwork = INTRO_LETTER_ARTWORK[chapter];
-  const scale = width / artwork.width;
-  return artwork.anchors.map(([glyph, x, y]) => {
-    const outline = RORRIM_GLYPHS[glyph];
-    const em = /^\d$/.test(glyph) ? INTRO_NUMBER_EM : INTRO_LETTER_EM;
-    const inkScale = scale * em / RORRIM_UNITS_PER_EM;
-    return {
-      glyph,
-      homeX: (x - artwork.width / 2) * scale,
-      homeY: (y - artwork.height / 2) * scale,
-      width: outline.width * inkScale,
-      height: outline.height * inkScale,
-      path: outline.path,
-      inkScale,
-    };
-  });
-}
 
 export const IntroTitleLetters = memo(function IntroTitleLetters({ chapter, width, height, paintSize }: {
   chapter: ChapterId;

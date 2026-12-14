@@ -81,6 +81,7 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
           initialCell={initialCell}
           standalone={skipIntro}
           dotDiameter={settings.nodeDotSizeMM * PX_PER_MM * RABBIT_HOLE_DIAMETER_SCALE}
+          titleOpacity={settings.titleOpacity}
           modelScale={settings.d12Scale}
         />
       )}

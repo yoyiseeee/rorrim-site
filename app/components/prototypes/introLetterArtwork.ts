@@ -118,3 +118,22 @@ export const INTRO_LETTER_ARTWORK: Record<ChapterId, IntroLetterArtwork> = {
     ],
   },
 };
+
+export function getChapterLetters(chapter: ChapterId, width: number) {
+  const artwork = INTRO_LETTER_ARTWORK[chapter];
+  const scale = width / artwork.width;
+  return artwork.anchors.map(([glyph, x, y]) => {
+    const outline = RORRIM_GLYPHS[glyph];
+    const em = /^\d$/.test(glyph) ? INTRO_NUMBER_EM : INTRO_LETTER_EM;
+    const inkScale = scale * em / RORRIM_UNITS_PER_EM;
+    return {
+      glyph,
+      homeX: (x - artwork.width / 2) * scale,
+      homeY: (y - artwork.height / 2) * scale,
+      width: outline.width * inkScale,
+      height: outline.height * inkScale,
+      path: outline.path,
+      inkScale,
+    };
+  });
+}

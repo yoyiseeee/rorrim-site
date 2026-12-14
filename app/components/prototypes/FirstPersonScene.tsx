@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { motion, useMotionValueEvent, useTransform } from 'framer-motion';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { d12ChapterNumberAssets } from './d12ChapterNumberAssets';
 import {
   DODECAHEDRON_MAP_RADIUS,
@@ -16,22 +16,22 @@ import {
 import { getIntroViewportScale } from './introArtworkLayout';
 import type { PentagonPoint } from './pentagonPatchTopology';
 import type { IntroCamera } from './useIntroPan';
+import { useMapPerspective } from './useMapPerspective';
 import styles from './FirstPersonScene.module.css';
 
 const D12Throw = dynamic(() => import('./D12Throw'), { ssr: false });
 const SNAP_SECONDS = 0.36;
 const RESULT_PAN_SECONDS = 0.62;
-const DRAG_THRESHOLD = 3;
 const DIRECTIONS = new Map<string, PentagonPoint>([
   ['ArrowUp', { x: 0, y: -1 }], ['ArrowDown', { x: 0, y: 1 }],
   ['ArrowLeft', { x: -1, y: 0 }], ['ArrowRight', { x: 1, y: 0 }],
 ]);
 
 type Viewport = { width: number; height: number };
-type Drag = { id: number; pointer: PentagonPoint; start: PentagonPoint; moved: boolean };
 
-export default function FirstPersonScene({ camera, viewport, initialCell, standalone, dotDiameter, modelScale }: {
+export default function FirstPersonScene({ camera, titleOpacity, viewport, initialCell, standalone, dotDiameter, modelScale }: {
   camera: IntroCamera;
+  titleOpacity: number;
   viewport: Viewport;
   initialCell: DodecahedronMapCell;
   standalone: boolean;
@@ -46,8 +46,10 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
   const [destination, setDestination] = useState<DodecahedronMapCell | null>(null);
   const [flying, setFlying] = useState(false);
   const [showResult, setShowResult] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const drag = useRef<Drag | null>(null);
+  const { field, projection, phase } = useMapPerspective(
+    current, viewport, !flying && !destination, dotDiameter, standalone ? 0 : titleOpacity,
+  );
+  const looking = phase !== 'flat';
   const rolling = useRef(false);
   const activeCell = destination ?? current;
   const chapterLabel = d12ChapterNumberAssets[current.chapter].label;
@@ -74,42 +76,9 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
     });
   }
 
-  function beginDrag(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0 || rolling.current) return;
-    drag.current = { id: event.pointerId, pointer: { x: event.clientX, y: event.clientY }, start: position(), moved: false };
-  }
-
-  function pan(event: PointerEvent<HTMLDivElement>) {
-    const gesture = drag.current;
-    if (!gesture || gesture.id !== event.pointerId) return;
-    const dx = event.clientX - gesture.pointer.x;
-    const dy = event.clientY - gesture.pointer.y;
-    if (!gesture.moved) {
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-      setShowResult(false);
-      gesture.moved = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      camera.stop();
-      gesture.start = position();
-      setDestination(null);
-      setDragging(true);
-    }
-    camera.x.set(home.x - gesture.start.x + dx / sceneScale);
-    camera.y.set(home.y - gesture.start.y + dy / sceneScale);
-  }
-
-  function release(event: PointerEvent<HTMLDivElement>) {
-    const gesture = drag.current;
-    if (!gesture || gesture.id !== event.pointerId) return;
-    drag.current = null;
-    if (!gesture.moved) return;
-    setDragging(false);
-    arrive(findNearestDodecahedronCell(position()), SNAP_SECONDS);
-  }
-
   function moveByKey(event: KeyboardEvent<HTMLDivElement>) {
     const direction = DIRECTIONS.get(event.key);
-    if (!direction || drag.current || rolling.current) return;
+    if (!direction || looking || rolling.current) return;
     event.preventDefault();
     setShowResult(false);
     const distance = 2 * DODECAHEDRON_MAP_RADIUS;
@@ -117,7 +86,7 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
   }
 
   function startThrow() {
-    if (rolling.current || drag.current || destination) return false;
+    if (rolling.current || looking || destination) return false;
     rolling.current = true;
     setShowResult(false);
     setFlying(true);
@@ -135,29 +104,24 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
   return (
     <>
       <NearbyHoles camera={camera} home={home} viewport={viewport} scale={sceneScale} dotDiameter={dotDiameter} />
+      <canvas ref={projection} data-map-projection className={styles.projection} aria-hidden="true" />
       <div
+        ref={field}
         className={styles.field}
         data-first-person
         data-d12-map
-        data-dragging={dragging || undefined}
-        data-d12-moving={flying || Boolean(destination) || undefined}
+        data-dragging={phase === 'pulling' || undefined}
+        data-map-view={phase}
+        data-d12-moving={looking || flying || Boolean(destination) || undefined}
         data-rabbit-hole={current.address}
         data-chapter={current.chapter}
         role="region"
-        aria-label={`第一人称，当前落点为${chapterLabel}，拖动或使用方向键寻找兔子洞`}
+        aria-label={`第一人称，当前落点为${chapterLabel}，拖动改变视角，松手回正，使用方向键寻找兔子洞`}
         tabIndex={0}
         inert={flying}
-        onPointerDown={beginDrag}
-        onPointerMove={pan}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onPointerLeave={(event) => {
-          if (!drag.current?.moved) release(event);
-        }}
-        onLostPointerCapture={release}
         onKeyDown={moveByKey}
       >
-        {!dragging && !flying && !destination && (
+        {!looking && !flying && !destination && (
           <span aria-hidden="true" className={styles.holeHint}>
             <span>{chapterLabel}</span>
           </span>
@@ -168,7 +132,7 @@ export default function FirstPersonScene({ camera, viewport, initialCell, standa
         modelScale={modelScale}
         faceIndex={activeCell.faceIndex}
         flying={flying}
-        blocked={dragging || Boolean(destination)}
+        blocked={looking || Boolean(destination)}
         showResult={showResult}
         onStart={startThrow}
         onLand={land}
