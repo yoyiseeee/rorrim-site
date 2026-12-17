@@ -94,6 +94,11 @@ const introVariants: Variants = {
   }),
 };
 
+const chromeVariants: Variants = {
+  ...introVariants,
+  leaving: { opacity: 0, transition: { duration: 0.22, ease: 'easeOut' } },
+};
+
 function isAlongReadingApproach(point: Point, origin: Point, destination: Point) {
   const dx = destination.x - origin.x;
   const dy = destination.y - origin.y;
@@ -160,6 +165,7 @@ export default function IntroScene({
   const { x: panX, y: panY, backdropX, backdropY, move: panTo, stop: stopPan } = useIntroPan();
   const [imagesReady, setImagesReady] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
+  const revealCopy = useCallback(() => setCopyVisible(true), []);
   const [explanation, setExplanation] = useState<IntroExplanation | null>(null);
   const [returning, setReturning] = useState(false);
   const [resting, setResting] = useState(false);
@@ -585,7 +591,6 @@ export default function IntroScene({
     transform: `translate(-50%, -50%) scale(${scale})`,
     '--intro-stage-width': `${INTRO_DESIGN_VIEWPORT.width}px`,
     '--intro-stage-height': `${INTRO_DESIGN_VIEWPORT.height}px`,
-    '--intro-viewport-height': `${stageHeight}px`,
     '--intro-scroll-range': `${INTRO_SCROLL_RANGE}px`,
     '--intro-reading-inset': `${INTRO_READING_INSET}px`,
     '--intro-dot-size': `calc(var(--dot-size) * ${RABBIT_HOLE_DIAMETER_SCALE})`,
@@ -665,18 +670,19 @@ export default function IntroScene({
                 />
               ))}
             </motion.div>
-            {!playActive && (
-              <IntroChrome
-                settings={settings}
-                animation={animation}
-                interactive={interactive}
-                canExplain={canExplain}
-                panel={explanation?.kind === 'chapter' ? undefined : explanation?.kind}
-                leaving={starting}
-                onReveal={() => setCopyVisible(true)}
-              />
-            )}
           </div>
+          {/* The labels stay mounted when the artwork recenters or swaps units. */}
+          {!playActive && (
+            <IntroChrome
+              settings={settings}
+              animation={animation}
+              interactive={interactive}
+              canExplain={canExplain}
+              panel={explanation?.kind === 'chapter' ? undefined : explanation?.kind}
+              leaving={starting}
+              onReveal={revealCopy}
+            />
+          )}
         </div>
       </section>
     </MotionConfig>
@@ -902,7 +908,7 @@ function IntroChapterTitle({
   );
 }
 
-function IntroChrome({
+const IntroChrome = memo(function IntroChrome({
   settings,
   animation,
   interactive,
@@ -919,29 +925,27 @@ function IntroChrome({
   leaving: boolean;
   onReveal: () => void;
 }) {
+  const fade = {
+    initial: 'hidden',
+    animate: leaving ? 'leaving' : animation,
+    variants: chromeVariants,
+    custom: COPY_START,
+  };
   return (
-    <motion.div
-      className={styles.introChrome}
-      initial="hidden"
-      animate={leaving ? { opacity: 0, transition: { duration: 0.22, ease: 'easeOut' } } : animation}
-      variants={introVariants}
-      custom={COPY_START}
-      inert={!interactive}
-      data-intro-copy
-      onAnimationComplete={(definition) => {
-        if (definition === 'shown') onReveal();
-      }}
-    >
-      <div className={styles.introInfo} tabIndex={0} inert={!canExplain} data-intro-panel="info"
+    <div className={styles.introChrome} inert={!interactive} data-intro-copy>
+      <motion.div {...fade} className={styles.introInfo} tabIndex={0} inert={!canExplain} data-intro-panel="info"
         data-intro-panel-open={(canExplain && panel === 'info') || undefined}>
         <span className={`${styles.chromeEnglish} ${styles.infoLabel}`} data-typo-scope="intro.infoLabel">info</span>
         <div className={styles.introInfoText} inert={!canExplain || panel !== 'info'}>
           <p className={styles.infoChinese} data-typo-scope="intro.preface.zh">{settings.prefaceZh}</p>
           <p className={styles.infoEnglish} data-typo-scope="intro.preface.en">{settings.prefaceEn}</p>
         </div>
-      </div>
+      </motion.div>
 
-      <header className={styles.introTitle} tabIndex={0} inert={!canExplain} data-intro-panel="manifesto"
+      <motion.header {...fade} className={styles.introTitle} tabIndex={0} inert={!canExplain} data-intro-panel="manifesto"
+        onAnimationComplete={(definition) => {
+          if (definition === 'shown') onReveal();
+        }}
         data-intro-panel-open={(canExplain && panel === 'manifesto') || undefined}>
         <span className={styles.chromeChinese} data-typo-scope="intro.title.zh">镜中宣言</span>
         <span className={styles.chromeEnglish} data-typo-scope="intro.title.en">Looking-Glass Manifesto</span>
@@ -949,19 +953,21 @@ function IntroChrome({
           <span className={`${styles.chromeChinese} ${styles.introTitleDetailChinese}`} data-typo-scope="intro.titleText.zh">拟像从来都不是隐藏真理之物——隐藏了没有真理这回事的正是真理。拟像是真的。</span>
           <span className={`${styles.chromeEnglish} ${styles.introTitleDetailEnglish}`} data-typo-scope="intro.titleText.en">The simulacrum is never what hides the truth - it is truth that hides the fact that there is none. The simulacrum is true.</span>
         </span>
-      </header>
+      </motion.header>
 
-      <footer className={styles.introCopyright}>
+      <motion.footer {...fade} className={styles.introCopyright}>
         <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Meta-Data 2026</span>
         <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Central Academy of Fine Arts</span>
         <span className={styles.chromeEnglish} data-typo-scope="intro.footer">Work by Nixuan Yang</span>
         <span className={styles.chromeEnglish} data-typo-scope="intro.footer">© 2026 Nixuan Yang. All rights reserved.</span>
-      </footer>
+      </motion.footer>
 
-      <div className={`${styles.modeHint} ${styles.introBreathingHint}`}>
-        <span className={styles.chromeChinese} data-typo-scope="intro.hint.zh">按空格开始游戏</span>
-        <span className={styles.chromeEnglish} data-typo-scope="intro.hint.en">Press Space to Begin</span>
-      </div>
-    </motion.div>
+      <motion.div {...fade} className={styles.modeHint}>
+        <div className={styles.introBreathingHint}>
+          <span className={styles.chromeChinese} data-typo-scope="intro.hint.zh">按空格开始游戏</span>
+          <span className={styles.chromeEnglish} data-typo-scope="intro.hint.en">Press Space to Begin</span>
+        </div>
+      </motion.div>
+    </div>
   );
-}
+});

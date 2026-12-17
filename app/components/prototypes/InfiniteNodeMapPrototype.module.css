@@ -598,7 +598,6 @@
 
 .d12World .introScene {
   z-index: 2;
-  mix-blend-mode: multiply;
 }
 
 .d12World .introScene[data-intro-in-map] {
@@ -609,6 +608,8 @@
   position: absolute;
   inset: 0;
   z-index: 1;
+  display: grid;
+  grid-template: calc(100% + var(--intro-scroll-range)) / 100%;
   overflow: hidden auto;
   overflow-anchor: none;
   overscroll-behavior-y: contain;
@@ -628,7 +629,7 @@
 
 .introArtworkField {
   position: relative;
-  height: calc(100% + var(--intro-scroll-range));
+  grid-area: 1 / 1;
   overflow: clip;
   background: #fff;
 }
@@ -758,20 +759,25 @@
 }
 
 .introChrome {
-  position: sticky;
-  top: 0;
-  height: var(--intro-viewport-height);
-  z-index: 7;
+  display: contents;
   color: #fff;
-  mix-blend-mode: difference;
   pointer-events: none;
 }
 
-.introChrome .introInfo,
-.introChrome .introTitle,
-.introChrome .introCopyright,
-.introChrome .modeHint {
-  position: absolute;
+/* Blend four small surfaces independently. The breathing hint must never
+   invalidate a viewport-sized layer shared with the other labels. */
+.introChrome > * {
+  mix-blend-mode: difference;
+  will-change: opacity;
+}
+
+/* Keep the two interactive labels in the scroll area so wheel and touch
+   gestures starting on them still scroll the artwork natively. */
+.introInfo,
+.introTitle {
+  position: sticky;
+  grid-area: 1 / 1;
+  place-self: start;
 }
 
 .introDescriptionFrame {
@@ -842,8 +848,6 @@
 
 .introTitle,
 .modeHint {
-  position: fixed;
-  left: 50%;
   z-index: 7;
   display: grid;
   gap: 2px;
@@ -851,12 +855,10 @@
   line-height: 1.25;
   text-align: center;
   pointer-events: none;
-  transform: translateX(-50%);
 }
 
 .introInfo {
-  position: fixed;
-  left: calc(24px + var(--intro-info-offset-x));
+  margin-left: calc(24px + var(--intro-info-offset-x));
   top: calc(24px + var(--intro-info-offset-y));
   z-index: 7;
   font-size: var(--intro-info-text-size);
@@ -932,11 +934,12 @@
 }
 
 .introTitle {
+  justify-self: center;
   top: calc(24px + var(--intro-title-offset-y));
   font-size: var(--intro-title-text-size);
   pointer-events: auto;
   cursor: default;
-  transform: translate(calc(-50% + var(--intro-title-offset-x)), 0);
+  transform: translateX(var(--intro-title-offset-x));
 }
 
 .introCopyright {
@@ -957,6 +960,8 @@
 }
 
 .modeHint {
+  position: fixed;
+  left: 50%;
   bottom: calc(28px - var(--mode-hint-offset-y));
   font-size: var(--mode-hint-text-size);
   transform: translate(calc(-50% + var(--mode-hint-offset-x)), 0);
@@ -970,6 +975,11 @@
 .blockedHint {
   color: #f00;
   animation: blockedHintFlash 920ms steps(1, end) both;
+}
+
+.modeHint > .introBreathingHint {
+  display: grid;
+  gap: inherit;
 }
 
 .introBreathingHint {
