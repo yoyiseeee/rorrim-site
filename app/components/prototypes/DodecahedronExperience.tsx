@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import type { Journey } from '../publication/journey';
 import FirstPersonScene from './FirstPersonScene';
 import IntroScene from './IntroScene';
 import { getDodecahedronMapCell, parseRabbitHoleAddress } from './dodecahedronMapModel';
@@ -13,6 +15,9 @@ import type { PentagonPoint } from './pentagonPatchTopology';
 import styles from './InfiniteNodeMapPrototype.module.css';
 
 const getViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
+const Publication = dynamic(() => import('../publication/Publication'), {
+  ssr: false, loading: () => <div style={{ position: 'fixed', inset: 0, background: 'black' }} />,
+});
 
 export default function DodecahedronExperience({ skipIntro = false }: { skipIntro?: boolean }) {
   const [mounted, setMounted] = useState(false);
@@ -28,6 +33,7 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
   const [settings] = useState(() => readStoredSettings(window.localStorage.getItem(SETTINGS_STORAGE_KEY)));
   const [starting, setStarting] = useState(false);
   const [playing, setPlaying] = useState(skipIntro);
+  const [finished, finish] = useState<Journey | null>(null);
   const enterPlay = useCallback(() => setPlaying(true), []);
   const lastMouse = useRef<PentagonPoint | null>(null);
   const [initialCell] = useState(() => (skipIntro && parseRabbitHoleAddress(new URLSearchParams(window.location.search).get('hole'))) ||
@@ -61,6 +67,8 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [skipIntro, starting]);
 
+  if (finished) return <Publication journey={finished} />;
+
   return (
     <main className={`${styles.viewport} ${styles.d12World}`} style={createMapStyle(settings)}
       onPointerMoveCapture={playing ? undefined : event => {
@@ -81,6 +89,7 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
       )}
       {playing && (
         <FirstPersonScene
+          onFinish={skipIntro ? undefined : finish}
           lastMouse={lastMouse}
           viewport={viewport}
           initialCell={initialCell}

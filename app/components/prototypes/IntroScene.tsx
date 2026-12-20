@@ -689,10 +689,11 @@ export default function IntroScene({
   );
 }
 
-const IntroArtworkUnit = memo(function IntroArtworkUnit({
+export const IntroArtworkUnit = memo(function IntroArtworkUnit({
   index, current, top, showGuide, showDots, showChapters, mirrorOpen, animation,
-  starting, lettersActive, pointer, interactive, followingPointer, resting,
+  starting, lettersActive, pointer, interactive, followingPointer, resting, artworkOnly = false,
 }: {
+  artworkOnly?: boolean;
   index: number;
   current: boolean;
   top: number;
@@ -770,6 +771,7 @@ const IntroArtworkUnit = memo(function IntroArtworkUnit({
             custom={TITLE_START + order * TITLE_STAGGER}
           >
             <IntroChapterTitle
+              artworkOnly={artworkOnly}
               chapter={edge.chapter}
               center={{ x: center.x, y: center.y + offset }}
               width={width}
@@ -830,6 +832,7 @@ function IntroChapterDescription({ chapter, center, ready, settings }: {
 }
 
 function IntroChapterTitle({
+  artworkOnly,
   chapter,
   center,
   width,
@@ -842,6 +845,7 @@ function IntroChapterTitle({
   followingPointer,
   resting,
 }: {
+  artworkOnly: boolean;
   chapter: ChapterConfig;
   center: Point;
   width: number;
@@ -893,9 +897,9 @@ function IntroChapterTitle({
         <motion.span className={styles.introChapterArtwork} data-intro-artwork style={{ width, height, rotate: rotation }}>
           <ChapterImage src={chapter.src} label={chapter.label} />
         </motion.span>
-        <IntroTitleLetters chapter={chapter.id} width={width} height={height} paintSize={paintSize} />
+        {!artworkOnly && <IntroTitleLetters chapter={chapter.id} width={width} height={height} paintSize={paintSize} />}
       </div>
-      <button
+      {!artworkOnly && <button
         type="button"
         className={styles.introChapterHotspot}
         data-intro-hotspot={chapter.id}
@@ -903,7 +907,7 @@ function IntroChapterTitle({
         disabled={!interactive}
         tabIndex={focusable ? 0 : -1}
         aria-label={chapter.label}
-      />
+      />}
     </>
   );
 }

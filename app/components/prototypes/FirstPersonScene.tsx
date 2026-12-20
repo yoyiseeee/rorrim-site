@@ -14,12 +14,14 @@ import { createMapNavigation, wheelDistance } from './mapNavigation';
 import { createMapProjection } from './mapProjection';
 import type { PentagonPoint } from './pentagonPatchTopology';
 import { useMapPerspective } from './useMapPerspective';
+import { LAST_THROW, newJourney, recordStop, saveJourney, type Journey } from '../publication/journey';
 import styles from './FirstPersonScene.module.css';
 
 const D12Throw = dynamic(() => import('./D12Throw'), { ssr: false });
 type Viewport = { width: number; height: number };
 
-export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, initialCell, standalone, dotDiameter, modelScale }: {
+export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, initialCell, standalone, dotDiameter, modelScale, onFinish }: {
+  onFinish?: (edition: Journey) => void;
   lastMouse: RefObject<PentagonPoint | null>;
   titleOpacity: number;
   viewport: Viewport;
@@ -30,6 +32,8 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
 }) {
   const [navigation] = useState(() => createMapNavigation(initialCell));
   const [exploration] = useState(() => createMapExploration(initialCell, !standalone));
+  const [journey] = useState(() => onFinish ? newJourney(initialCell) : null);
+  useEffect(() => { if (journey) saveJourney(journey); }, [journey]);
   const [current, setCurrent] = useState(initialCell);
   const [moving, setMoving] = useState(false);
   const [flying, setFlying] = useState(false);
@@ -84,6 +88,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
       if (done && rolling.current) {
         rolling.current = false;
         exploration.arrive(navigation.cell, now);
+        if (journey && recordStop(journey, navigation.cell, navigation.zoom, true)) saveJourney(journey);
         setCurrent(navigation.cell);
       }
       const revealing = exploration.advance(now, Boolean(reduced));
@@ -94,12 +99,17 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
       }
       frame.current = 0;
       const arrived = navigation.cell;
+      if (journey && journey.throws.length === LAST_THROW) {
+        onFinish?.(journey);
+        return;
+      }
+      if (journey && recordStop(journey, arrived, navigation.zoom, false)) saveJourney(journey);
       setResult(last => last?.address === arrived.address ? last : null);
       setCurrent(arrived);
       setMoving(false);
     };
     frame.current = requestAnimationFrame(tick);
-  }, [exploration, navigation, paint, reduced, zoom]);
+  }, [exploration, navigation, paint, reduced, zoom, journey, onFinish]);
 
   useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
 

@@ -5,14 +5,18 @@
   "scripts": {
     "dev": "next dev",
     "bake:d12": "node scripts/bake-d12-throw.mjs",
+    "book:print": "tsx scripts/print-publication.ts",
+    "test": "tsx --test tests/*.test.ts",
     "build": "next build",
     "pages:prepare": "node scripts/prepare-pages.mjs",
     "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "framer-motion": "^12.38.0",
     "next": "16.1.7",
+    "pdf-lib": "^1.17.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "three": "^0.184.0"
@@ -27,6 +31,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.7",
     "tailwindcss": "^4",
+    "tsx": "^4.21.0",
     "typescript": "^5"
   }
 }
