@@ -4,7 +4,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { assetPath } from '../../utils/assetPath';
 import { readStoredSettings, SETTINGS_STORAGE_KEY, DEFAULT_PROTOTYPE_SETTINGS } from '../prototypes/infiniteNodeMapSettings';
 import { Backdrop } from './Backdrop';
-import { BOOK, allPages, printerSpreads } from './binding';
+import { BOOK, TURNS, allPages, pad, printerSpreads } from './binding';
+import { SIGNATURE_STARTS } from './readingMotion';
 import { GRID, type Proof } from './composition';
 import type { Journey } from './journey';
 import { mountReader, type Download } from './reader';
@@ -67,15 +68,28 @@ export default function Publication({ journey }: { journey: Journey }) {
   }, [journey]);
 
   return <main ref={root} className={styles.ending} data-edition={journey.id}
-    aria-label="Rorrim. Left and right arrows turn a leaf. Drag to rotate. 1 for actual size, 0 to fit."
+    aria-label="镜中穿越。Tab 切换模型、阅读和爆炸图。左右键翻页，单击回正，滚轮缩放。"
     style={{ '--title-opacity': opacity } as React.CSSProperties}>
     <Backdrop {...viewport} />
     <canvas ref={book} data-book className={styles.book} aria-label="Interleaved volumes L and R" />
-    <div className={styles.rail}>
-      <input aria-label="书脊额外间距，毫米" id="separation" ref={axis} type="range" min={0} max={BOOK.maxGap}
-        step={0.5} defaultValue={0} aria-valuetext="0 mm" />
-      <output htmlFor="separation">0 mm</output>
+    <div className={styles.controls} data-controls>
+      <label className={styles.switch} title="书页阴影">
+        <input aria-label="书页阴影" id="shadows" type="checkbox" defaultChecked />
+      </label>
+      <div className={styles.rail}>
+        <input aria-label="书脊额外间距，毫米" id="separation" ref={axis} type="range" min={0} max={BOOK.maxGap}
+          step={0.5} defaultValue={0} aria-valuetext="0 mm" />
+        <output htmlFor="separation">0 mm</output>
+      </div>
+      <div className={styles.rail}>
+        <input aria-label="翻阅进度" id="progress" type="range" min={0} max={TURNS} step={1} defaultValue={0} />
+        <output htmlFor="progress" />
+        <div className={styles.marks}>
+          {SIGNATURE_STARTS.map((at, i) =>
+            <button key={at} type="button" data-start={at} aria-label={`第 ${i+1} 首`}
+              style={{ left: `${100 * at / TURNS}%` }}><span>{pad(i+1)}</span></button>)}
+        </div>
+      </div>
     </div>
-    <div className={styles.dissolve} aria-hidden="true" />
   </main>;
 }

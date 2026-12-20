@@ -14,9 +14,11 @@
   -webkit-user-select: none;
   cursor: grab;
 }
+.ending[data-mode="focus"], .ending[data-mode="exploded"] { cursor: default; }
+.ending[data-hover] { cursor: pointer; }
 .ending[data-drag] { cursor: grabbing; }
 .ending[aria-busy] { cursor: progress; }
-.book, .dissolve {
+.book {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -24,38 +26,58 @@
   z-index: 2;
   pointer-events: none;
 }
-.dissolve {
-  z-index: 10;
-  background: #000;
-  animation: enter 0.55s 0.21s ease-out both;
-}
-@keyframes enter { from { opacity: 1; } to { opacity: 0; visibility: hidden; } }
-.rail {
+.controls {
   position: absolute;
   left: 50%;
-  bottom: max(14px, 3.2vh, env(safe-area-inset-bottom));
+  bottom: max(10px, 2.7vh, env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  width: min(306px, 58vw);
+  width: min(732px, 88vw);
+  display: grid;
+  grid-template-columns: 32px 1fr 2.55fr;
+  gap: clamp(12px, 2.1vw, 35px);
+  align-items: center;
   z-index: 4;
   color: white;
   mix-blend-mode: difference;
+  font: 13px/1 RorrimBook, sans-serif;
+  font-variant-numeric: tabular-nums;
   text-align: center;
+  cursor: default;
 }
+.switch, .marks button {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  cursor: pointer;
+}
+.switch input {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid white;
+  border-radius: 1px;
+  background: none;
+  margin: 0;
+  cursor: inherit;
+}
+.switch input:checked { background: linear-gradient(135deg, transparent 48%, white 52%); }
+.rail { position: relative; min-width: 0; }
 .rail input {
+  appearance: none;
   display: block;
   width: 100%;
+  min-width: 0;
   height: 34px;
   padding: 0;
   margin: 0;
   border: 0;
-  appearance: none;
   cursor: ew-resize;
   touch-action: none;
   color: inherit;
   background:
-    linear-gradient(white,white) left center / 1px 9px no-repeat,
-    linear-gradient(white,white) right center / 1px 9px no-repeat,
-    linear-gradient(white,white) center / 100% 1px no-repeat;
+    linear-gradient(white,white) 6px center / 1px 9px no-repeat,
+    linear-gradient(white,white) right 6px center / 1px 9px no-repeat,
+    linear-gradient(white,white) center / calc(100% - 12px) 1px no-repeat;
 }
 .rail input::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -72,13 +94,10 @@
   border: 0;
   background: white;
 }
-.rail output {
-  display: block;
-  font: 13px/1 RorrimBook, sans-serif;
-  font-variant-numeric: tabular-nums;
+.rail output, .marks span {
   position: absolute;
-  bottom: 29px;
   left: 50%;
+  bottom: 33px;
   transform: translateX(-50%);
   white-space: nowrap;
   pointer-events: none;
@@ -86,6 +105,37 @@
   transition: opacity .14s;
 }
 .rail input:is(:hover, :active, :focus-visible) + output { opacity: 1; }
-@media (prefers-reduced-motion: reduce) {
-  .dissolve { display: none; }
+.marks {
+  position: absolute;
+  left: 6.5px;
+  right: 6.5px;
+  bottom: 21px;
+}
+.marks button {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(8.3%, 28px);
+  height: 23px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  align-items: end;
+}
+.marks button::after {
+  content: "";
+  width: 1px;
+  height: 7px;
+  background-color: currentColor;
+  transition: height .14s;
+}
+.marks span { bottom: 16px; }
+.marks button[aria-current=true]::after { height: 11px; }
+.marks button:is(:hover, :focus-visible)::after { height: 13px; }
+.marks button:is(:hover, :focus-visible) span { opacity: 1; }
+.rail:has(.marks button:is(:hover, :focus-visible)) output { opacity: 0; }
+@media (max-width: 600px) {
+  .controls { width: 93vw; gap: 9px; grid-template-columns: 24px 1fr 3fr; }
 }

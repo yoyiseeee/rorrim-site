@@ -1,0 +1,158 @@
+import { BOOK, LEAVES, PER_SIGNATURE, SIDES, SPAN, TURNS, leafWidth, position } from './binding';
+
+export const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n));
+export const ease = (n: number) => {
+  const t = clamp(n);
+  return t * t * (3 - 2 * t);
+};
+export const SIGNATURE_STARTS = Array.from({ length: BOOK.signatures }, (_, i) => i * PER_SIGNATURE);
+export const TURN_MS = 580;
+export const HOLD_MS = 325;
+const RATE = 13; // leaves / second when held
+export type Mode = 'model' | 'focus' | 'exploded';
+
+// Travel passes through a complete front-facing model between the two
+// other modes. Reversing a transition retraces the same continuous pose.
+const MODE_POSITION = { model: 0, focus: -1, exploded: 1 };
+export const FOCUS_MS = 610, EXPLODE_MS = 990;
+export function createViews() {
+  let position = 0, pause = 0, mode: Mode = 'model';
+  const active = () => position !== MODE_POSITION[mode];
+  function advance(dt: number, instant: boolean, ready: boolean) {
+    // A seek queued during a collapse still needs the intact book, even
+    // if the user cycles back to the array before the collapse completes.
+    const destination = !ready && mode === 'exploded' ? 0 : MODE_POSITION[mode];
+    if (position === destination) return;
+    const throughModel = position * destination < 0;
+    const limit = throughModel ? 0 : destination;
+    if (instant) {
+      if (ready || position !== 0) position = limit;
+      return;
+    }
+    if (position === 0) {
+      pause = Math.max(0, pause - dt);
+      if (!ready || pause > 0) return;
+    }
+    const duration = Math.max(position, limit) > 0 ? EXPLODE_MS : FOCUS_MS;
+    position += clamp(limit - position, -dt / duration, dt / duration);
+    if (throughModel && position === 0) pause = 74;
+  }
+  return {
+    get mode() { return mode; },
+    get active() { return active(); },
+    get focus() { return ease(-position); },
+    get explosion() { return ease(position); },
+    go(to: Mode) { mode = to; pause = 0; },
+    cycle() { this.go(mode === 'model' ? 'focus' : mode === 'focus' ? 'exploded' : 'model'); },
+    advance,
+  };
+}
+
+export const modelScale = (w: number, h: number) => Math.min(w / 1070, h / 510);
+export const focusScale = (w: number, h: number) => Math.min(w * .96 / SPAN, h * .874 / BOOK.height);
+
+// The two bindings are fixed. Use a 400 mm horizontal viewing window, not
+// a bounding box around the union of everything that happens to be visible.
+export function readingFrame(turn: number, gap: number) {
+  if (!turn) return { x: 0, kind: 'cover' };
+  const i = turn - 1;
+  const side = SIDES[i % 2], leaf = Math.floor(i / 2);
+  const width = leafWidth(side, leaf);
+  const dir = side === 'L' ? -1 : 1;
+  const { edge } = position(side, leaf, true, gap);
+  const long = width === BOOK.long;
+  // Align the 400 mm frame to the newly opened outer edge. Short pages
+  // can keep more of the previous view if the full screen has room.
+  const x = edge - dir * SPAN / 2;
+  if (turn === 1) return { x, kind: 'first' };
+  if (leaf === LEAVES - 1 && turn === TURNS) return { x, kind: 'last' };
+  return { x, kind: side + (long ? '-long' : '-short') };
+}
+
+export function followLeaf(turn: number, previous: number, gap: number, halfVisible: number, reverse = false) {
+  if (!turn) return 0;
+  const frame = readingFrame(reverse && turn < TURNS ? turn + 1 : turn, gap);
+  // A reverse turn lands inside the two spines, exposing a recto.
+  const direction = Math.sign(frame.x);
+  if (reverse && frame.kind.endsWith('-long')) return direction * gap / 2;
+  if (frame.kind.endsWith('-short') || frame.kind === 'first' || frame.kind === 'last') {
+    const edge = direction * (Math.abs(frame.x) + SPAN / 2 - (reverse ? BOOK.short : 0));
+    const safe = Math.max(BOOK.short / 2, halfVisible);
+    return clamp(previous, edge - safe + (edge < 0 ? BOOK.short : 0), edge + safe - (edge > 0 ? BOOK.short : 0));
+  }
+  return frame.x;
+}
+
+// Drive the paper and camera from one continuous coordinate. A seek can
+// reverse mid-turn without resetting a leaf to a different integer pose.
+export function createTransport() {
+  let at = 0, goal = 0, speed = 0;
+  let held = 0, heldFor = 0, running = false;
+  let segment: { from: number; to: number; elapsed: number; duration: number; velocity: number } | null = null;
+  const setGoal = (next: number, milliseconds?: number) => {
+    goal = clamp(Math.round(next), 0, TURNS);
+    const distance = goal - at;
+    if (Math.abs(distance) < 1e-7) {
+      at = goal;
+      segment = null;
+      speed = 0;
+      return;
+    }
+    const length = Math.abs(distance);
+    const duration = milliseconds ?? (length <= 1 ? TURN_MS * Math.max(0.48, Math.sqrt(length)) :
+      Math.min(2450, 440 + Math.sqrt(length) * 108));
+    const velocity = clamp(speed * duration / 1000 / distance, 0, 2.45);
+    segment = { from: at, to: goal, elapsed: 0, duration, velocity };
+  };
+  function release() {
+    held = 0;
+    heldFor = 0;
+    if (!running) return;
+    running = false;
+    setGoal(Math.round(at + speed * 0.065), 220);
+  }
+  function advance(dt: number, reduced: boolean) {
+    if (held) {
+      heldFor += dt;
+      if (heldFor >= HOLD_MS && !running) {
+        segment = null;
+        running = true;
+      }
+    }
+    if (running) {
+      const ramp = ease((heldFor - HOLD_MS) / 480);
+      speed = held * (2.7 + (RATE - 2.7) * ramp);
+      at = clamp(at + speed * dt / 1000, 0, TURNS);
+      goal = Math.round(at);
+      if (at === 0 || at === TURNS) release();
+    } else if (segment) {
+      const s = segment;
+      s.elapsed += dt;
+      const u = reduced ? 1 : clamp(s.elapsed / s.duration);
+      const dist = s.to - s.from;
+      at = s.from + dist * (ease(u) + s.velocity * u * (1 - u) ** 2);
+      speed = 1000 * dist * (6 * u * (1 - u) + s.velocity * (1 - u) * (1 - 3 * u)) / s.duration;
+      if (u === 1) { at = s.to; speed = 0; segment = null; }
+    }
+  }
+  return {
+    get at() { return at; },
+    get target() { return goal; },
+    get speed() { return speed; },
+    get active() { return Boolean(held || segment || running); },
+    get hold() { return held; },
+    get running() { return running; },
+    get band() {
+      // Overlap only leaves away from the two endpoints. At low speeds a
+      // single sheet is always in flight. Long seeks are grouped in fans.
+      return 1 + Math.min(Math.max(0, Math.abs(speed) - 3.5) * 0.16, 31, at * 1.3, (TURNS - at) * 1.3);
+    },
+    seek(n: number) { release(); setGoal(n); },
+    step(direction: number, hold = false) {
+      release();
+      if (hold) held = direction;
+      setGoal(goal + direction);
+    },
+    release, advance,
+  };
+}

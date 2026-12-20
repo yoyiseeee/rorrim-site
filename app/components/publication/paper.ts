@@ -11,8 +11,8 @@ const clamp = (t: number) => Math.max(0, Math.min(1, t));
 // leaf. Change the support below the shorter block, never the trim or UVs.
 export const hingeRise = (leaves: number) => Math.max(0, LEAVES - 2 * leaves) * BOOK.caliper;
 
-// band = 1 in the reader. During the closing flourish only, neighbouring
-// leaves start in succession before the preceding leaf has finished.
+// A single turn uses one leaf. During a seek the following leaves lift
+// in order, before the preceding leaf has settled.
 export function stacks(at: number, gap: number, band = 1) {
   let lo = Math.max(0, Math.floor(at - (band - 1) / 2 + 1e-8));
   let hi = Math.min(TURNS, Math.ceil(at + (band - 1) / 2 - 1e-8));
@@ -20,7 +20,7 @@ export function stacks(at: number, gap: number, band = 1) {
   const blocks: Block[] = [];
   const surfaces: Surface[] = [];
   if (band > 1) {
-    // Group the high-speed middle of the rewind into small fans. Otherwise
+    // Group the high-speed middle of a long seek into small fans. Otherwise
     // advancing four turns in one refresh can make a repeating 100/300
     // pattern appear to hang still or even run backwards.
     const packet = BOOK.sheetCount * 2;
@@ -58,8 +58,8 @@ export function stacks(at: number, gap: number, band = 1) {
   return { blocks, surfaces, turning };
 }
 
-export const COLUMNS = 36;
-export const ROWS = 6;
+export const COLUMNS = 40;
+export const ROWS = 14;
 
 // Integrate unit tangents from spine to fore-edge. Every horizontal strip
 // retains its exact paper length as it arches, including the short leaves.
@@ -67,17 +67,20 @@ export function bend(leaf: Turning, gap: number, vertices: Float32Array) {
   const { side, index, t } = leaf;
   const { spine, edge } = position(side, index, false, gap);
   const step = (edge - spine) / COLUMNS;
-  const lift = Math.sin(Math.PI * t);
   const baseZ = BOOK.caliper * ((LEAVES - index) * (1 - t) + (index + 1) * t);
   for (let row = 0, k = 0; row <= ROWS; row++) {
     const v = row / ROWS;
+    // Preserve the original hinge direction. A small phase lag lets the
+    // corner lead the sheet as its outer edge curls and settles.
+    const phase = t + 0.19 * (v - 0.5) * Math.sin(Math.PI * t);
+    const lift = Math.sin(Math.PI * phase);
     let x = spine, z = baseZ;
     for (let col = 0; col <= COLUMNS; col++) {
       vertices[k++] = x;
       vertices[k++] = BOOK.height * (0.5 - v);
       vertices[k++] = z;
       const u = (col + 0.5) / COLUMNS;
-      const theta = t * Math.PI + lift * (0.53 * (1 - 2 * u) + (v - 0.5) * (0.1 + u * 0.13));
+      const theta = phase * Math.PI + lift * (0.68 * (1 - 2 * u) - 0.16 * Math.sin(u * Math.PI));
       x += step * Math.cos(theta);
       z += Math.abs(step) * Math.sin(theta);
     }
