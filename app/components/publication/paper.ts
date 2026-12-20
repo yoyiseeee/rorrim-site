@@ -58,7 +58,7 @@ export function stacks(at: number, gap: number, band = 1) {
   return { blocks, surfaces, turning };
 }
 
-export const COLUMNS = 40;
+export const COLUMNS = 60;
 export const ROWS = 14;
 
 // Integrate unit tangents from spine to fore-edge. Every horizontal strip

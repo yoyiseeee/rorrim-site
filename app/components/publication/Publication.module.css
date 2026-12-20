@@ -25,6 +25,7 @@
   height: 100%;
   z-index: 2;
   pointer-events: none;
+  background: rgb(255 255 255 / var(--paper-mask, 0));
 }
 .controls {
   position: absolute;
@@ -43,6 +44,15 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
   cursor: default;
+  transition: transform .36s cubic-bezier(.22,.8,.26,1), opacity .24s;
+}
+.ending[data-mode="focus"]:not([data-tools]) .controls {
+  transform: translate(-50%,calc(100% + max(58px,5vh) + env(safe-area-inset-bottom)));
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .controls { transition: none; }
 }
 .switch, .marks button {
   display: grid;

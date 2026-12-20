@@ -1,15 +1,16 @@
 import * as THREE from 'three';
-import { BOOK, LEAVES, TURNS, folio, position, type Folio } from './binding';
-import { createExplosion } from './explosion';
+import { BOOK, LEAVES, folio, position, type Folio } from './binding';
+import { createExplosion, PARTS } from './explosion';
 import { ease } from './readingMotion';
 import type { Journey } from './journey';
 import { bend, COLUMNS, ROWS, stacks, hingeRise } from './paper';
 import { textureCache, type PaperStyle } from './paperTexture';
-import { contactShadow, cutEdges, paperMaterial } from './materials';
+import { paperMaterial } from './materials';
+import { createBinding } from './bindingMesh';
 
 export type View = PaperStyle & {
   width: number; height: number; at: number; band: number; gap: number;
-  attitude: THREE.Quaternion; focus: number; explosion: number; lifts: Float32Array;
+  attitude: THREE.Quaternion; focus: number; explosion: number; lifts: Float32Array; selected: number; highlight: number;
   scale: number; panX: number; panY: number; shade: number; zoom: number;
 };
 
@@ -30,25 +31,11 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
   const exploded = createExplosion();
   book.add(model, exploded.mesh);
   scene.add(book);
-  const cuts = new THREE.BoxGeometry(1, 1, 1, COLUMNS);
-  // Only submit the four cut edges. Rasterizing all hidden front and back
-  // faces of 384 leaves would swamp slower GPUs even if later discarded.
-  cuts.setDrawRange(0, cuts.groups[4].start);
-  const bindings = new THREE.InstancedBufferAttribute(new Float32Array(TURNS * 2), 2);
-  cuts.setAttribute('binding', bindings);
-  const edges = new THREE.InstancedMesh(cuts, cutEdges(), TURNS);
-  edges.frustumCulled = false;
-  model.add(edges);
+  const binding = createBinding(model);
   const textures = textureCache(run);
   const layers = Array.from({ length: 8 }, () => new THREE.Vector3());
   const moving = new THREE.Vector4();
   const restingEdge = new THREE.Vector4();
-  const matrix = new THREE.Matrix4();
-  const projection = new THREE.Vector4();
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1300, 380), contactShadow(projection));
-  shadow.position.z = -.08;
-  model.add(shadow);
-
   const papers: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
   function surface(i: number) {
     if (!papers[i]) {
@@ -91,7 +78,7 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     camera.aspect = width / height;
     camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / (2 * d * scale)));
     camera.updateProjectionMatrix();
-    const parallel = Math.max(view.focus, view.explosion);
+    const parallel = view.focus + view.explosion;
     if (parallel > 0) {
       const x = width / (2 * scale), y = height / (2 * scale);
       flat.makeOrthographic(-x, x, y, -y, camera.near, camera.far);
@@ -104,9 +91,14 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     book.position.x += view.panX / scale;
     book.position.y -= view.panY / scale;
     exploded.mesh.visible = view.explosion > 0;
-    model.visible = !exploded.mesh.visible;
+    const picking = view.selected >= 0;
+    const reveal = picking ? ease((.66-view.explosion)/.34) : 1;
+    model.visible = !exploded.mesh.visible || (picking && view.explosion <= .66);
     if (exploded.mesh.visible) {
-      exploded.update(view, textures.atlas(view));
+      const atlas = textures.atlas(view);
+      exploded.update(view, atlas, picking ? textures.get(PARTS[view.selected].page,view) : atlas);
+    }
+    if (!model.visible) {
       renderer.render(scene, camera);
       return;
     }
@@ -114,33 +106,7 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     const fast = band > 1.1;
     const atlas = fast ? textures.atlas(view) : undefined;
     if (fast && landing.length) renderer.initTexture(textures.get(landing.pop()!, view));
-    edges.material.uniforms.shade.value = view.shade;
-    edges.count = 0;
-    blocks.forEach(({ side, turned, from, to }) => {
-      for (let i = from; i < to; i++) {
-        const { start, end, spine } = position(side, i, turned, gap);
-        const z = (turned ? i + 0.5 : LEAVES - 0.5 - i) * BOOK.caliper;
-        matrix.makeScale(end - start, BOOK.height, BOOK.caliper);
-        matrix.setPosition((start + end) / 2, 0, z);
-        bindings.setXY(edges.count, spine, hingeRise(to - from));
-        edges.setMatrixAt(edges.count++, matrix);
-      }
-    });
-    // The outer and inner stacks of each volume meet at their spine. Use
-    // their union, excluding any airborne sheet until it actually lands.
-    const contact = shadow.material.uniforms;
-    for (const footprint of contact.spans.value) footprint.set(Infinity,-Infinity);
-    for (const s of surfaces) {
-      const span = contact.spans.value[s.page.side === 'L' ? 0 : 1];
-      span.set(Math.min(s.start,span.x),Math.max(s.end,span.y));
-    }
-    const { x, y } = view.attitude;
-    const face = ease((1 - 2 * (x*x + y*y)) * 5);
-    shadow.visible = Boolean(view.shade && face);
-    contact.shade.value = view.shade * face;
-    projection.set(0, 0, 0, 0);
-    bindings.needsUpdate = true;
-    edges.instanceMatrix.needsUpdate = true;
+    binding.update(blocks,gap,view.shade,scale,view.focus);
     for (const layer of layers) layer.set(0, 0, -100);
     moving.set(0, 0, 0, 0);
     restingEdge.set(0, 0, 0, 0);
@@ -160,8 +126,10 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
       p.needsUpdate = true;
       u.sizeMM.value = s.page.width;
       u.shade.value = view.shade;
+      u.reveal.value = reveal;
       const block = blocks.find(b => b.side === s.page.side && b.from <= s.page.leaf && s.page.leaf < b.to)!;
       u.rise.value = hingeRise(block.to - block.from);
+      u.wing.value = Number(block.turned);
       u.underside.value = Number(s.down);
       u.turn.value = -1;
       u.direction.value = s.down ? -dir : dir;
@@ -177,8 +145,10 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
       p.needsUpdate = true;
       u.sizeMM.value = page.width;
       u.shade.value = view.shade;
+      u.reveal.value = reveal;
       u.rise.value = (1 - leaf.t) * hingeRise(LEAVES - leaf.index) + leaf.t * hingeRise(leaf.index + 1);
       u.direction.value = leaf.side === 'L' ? 1 : -1;
+      u.wing.value = ease(leaf.t);
       u.underside.value = 0;
       u.turn.value = leaf.t;
       u.cell.value.set(atlas ? page.local - 1 : -1, page.signature - 1 + (page.side === 'R' ? BOOK.signatures : 0));
@@ -194,7 +164,6 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
         const span = position(leaf.side, leaf.index, landed, gap);
         const z = (landed ? leaf.index + 1 : LEAVES - leaf.index) * BOOK.caliper;
         restingEdge.set(span.start, span.end, z, 1 - ease(high / .25));
-        projection.set(start, top, bottom, page.width * high);
         moving.set(Math.min(start, end), Math.max(start, end), page.width * high, .14 * Math.sin(2 * Math.PI * leaf.t) ** 2);
       }
     }
@@ -209,11 +178,11 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     prepare(view: View) { renderer.initTexture(textures.atlas(view)); },
     dispose() {
       exploded.dispose();
-      for (const mesh of [...papers, shadow, edges]) {
+      for (const mesh of papers) {
         mesh.geometry.dispose();
         mesh.material.dispose();
       }
-      edges.dispose();
+      binding.dispose();
       textures.dispose();
       renderer.dispose();
     },

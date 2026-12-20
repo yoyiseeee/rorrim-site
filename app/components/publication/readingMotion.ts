@@ -1,4 +1,4 @@
-import { BOOK, LEAVES, PER_SIGNATURE, SIDES, SPAN, TURNS, leafWidth, position } from './binding';
+import { BOOK, LEAVES, PER_SIGNATURE, SIDES, SPAN, TURNS, exposed, leafWidth, position } from './binding';
 
 export const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n));
 export const ease = (n: number) => {
@@ -11,45 +11,49 @@ export const HOLD_MS = 325;
 const RATE = 13; // leaves / second when held
 export type Mode = 'model' | 'focus' | 'exploded';
 
-// Travel passes through a complete front-facing model between the two
-// other modes. Reversing a transition retraces the same continuous pose.
-const MODE_POSITION = { model: 0, focus: -1, exploded: 1 };
-export const FOCUS_MS = 610, EXPLODE_MS = 990;
+export const FOCUS_MS = 540, EXPLODE_MS = 690, EXTRACT_MS = 740;
+export const IDLE_MS = 20_000;
+export const SPIN_ZOOM = 1.5, REST_ZOOM = .8;
+
 export function createViews() {
-  let position = 0, pause = 0, mode: Mode = 'model';
-  const active = () => position !== MODE_POSITION[mode];
+  let mode: Mode = 'model';
+  let focus = 0, explosion = 0, fromFocus = 0, fromExplosion = 0;
+  let elapsed = 0, duration = 0;
+  function go(to: Mode, extracting = false) {
+    if (to === mode) return;
+    fromFocus = focus;
+    fromExplosion = explosion;
+    elapsed = 0;
+    duration = extracting ? EXTRACT_MS : to === 'exploded' || mode === 'exploded' ? EXPLODE_MS : FOCUS_MS;
+    mode = to;
+  }
   function advance(dt: number, instant: boolean, ready: boolean) {
-    // A seek queued during a collapse still needs the intact book, even
-    // if the user cycles back to the array before the collapse completes.
-    const destination = !ready && mode === 'exploded' ? 0 : MODE_POSITION[mode];
-    if (position === destination) return;
-    const throughModel = position * destination < 0;
-    const limit = throughModel ? 0 : destination;
-    if (instant) {
-      if (ready || position !== 0) position = limit;
-      return;
-    }
-    if (position === 0) {
-      pause = Math.max(0, pause - dt);
-      if (!ready || pause > 0) return;
-    }
-    const duration = Math.max(position, limit) > 0 ? EXPLODE_MS : FOCUS_MS;
-    position += clamp(limit - position, -dt / duration, dt / duration);
-    if (throughModel && position === 0) pause = 74;
+    if (elapsed >= duration || (!ready && mode === 'exploded' && explosion === 0)) return;
+    elapsed = instant ? duration : Math.min(duration,elapsed+dt);
+    const t = ease(elapsed / duration);
+    focus = (1-t)*fromFocus + t*Number(mode === 'focus');
+    explosion = (1-t)*fromExplosion + t*Number(mode === 'exploded');
   }
   return {
     get mode() { return mode; },
-    get active() { return active(); },
-    get focus() { return ease(-position); },
-    get explosion() { return ease(position); },
-    go(to: Mode) { mode = to; pause = 0; },
-    cycle() { this.go(mode === 'model' ? 'focus' : mode === 'focus' ? 'exploded' : 'model'); },
-    advance,
+    get active() { return elapsed < duration; },
+    get focus() { return focus; },
+    get explosion() { return explosion; },
+    go, advance,
   };
 }
 
 export const modelScale = (w: number, h: number) => Math.min(w / 1070, h / 510);
-export const focusScale = (w: number, h: number) => Math.min(w * .96 / SPAN, h * .874 / BOOK.height);
+export const focusScale = (_w: number, h: number) => h / BOOK.height;
+
+// Limit travel to actual trim edges. A spread narrower than the window
+// stays centred on unprinted white, at the same scale as the other leaves.
+export function boundFrame(turn: number, x: number, gap: number, half: number) {
+  const spans = exposed(turn,gap);
+  const left = spans[0].start, right = spans[spans.length - 1].end;
+  if (right - left < 2*half) return (left+right)/2;
+  return clamp(x,left+half,right-half);
+}
 
 // The two bindings are fixed. Use a 400 mm horizontal viewing window, not
 // a bounding box around the union of everything that happens to be visible.
@@ -146,6 +150,12 @@ export function createTransport() {
       // Overlap only leaves away from the two endpoints. At low speeds a
       // single sheet is always in flight. Long seeks are grouped in fans.
       return 1 + Math.min(Math.max(0, Math.abs(speed) - 3.5) * 0.16, 31, at * 1.3, (TURNS - at) * 1.3);
+    },
+    land(n: number) {
+      release();
+      segment = null;
+      speed = 0;
+      at = goal = clamp(Math.round(n),0,TURNS);
     },
     seek(n: number) { release(); setGoal(n); },
     step(direction: number, hold = false) {

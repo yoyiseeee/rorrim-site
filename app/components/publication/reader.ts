@@ -1,14 +1,15 @@
 import { Quaternion, Vector3 } from 'three';
-import { BOOK, PER_SIGNATURE, SIDES, TURNS, exposed, pad } from './binding';
+import { BOOK, PER_SIGNATURE, TURNS, exposed, pad } from './binding';
 import { createBookRenderer, type View } from './bookRenderer';
-import { arrayLayout, pickSignature } from './explosion';
+import { arrayLayout, pickWing, PARTS, SHEETS, wave, wingCenter } from './explosion';
 import { flatRenderer } from './flatRenderer';
 import { FACE } from './paperTexture';
-import { clamp, createTransport, createViews, ease, focusScale, followLeaf, modelScale } from './readingMotion';
+import { boundFrame, clamp, createTransport, createViews, ease, focusScale, followLeaf, modelScale,
+  IDLE_MS, SPIN_ZOOM, REST_ZOOM, type Mode } from './readingMotion';
 import type { Journey } from './journey';
 import type { Proof } from './composition';
 
-const AUTO_SPEED = 0.185; // radians per second
+const AUTO_SPEED = 2 * Math.PI / 32;
 const WHEEL_GAIN = 0.0015;
 const identity = new Quaternion();
 const controlled = (e: Event) => e.target instanceof Element && e.target.closest('[data-controls]');
@@ -33,28 +34,58 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   const pages = createTransport(), modes = createViews();
   const view: View = {
     attitude: new Quaternion(), at: 0, band: 1, gap: 0, focus: 0, explosion: 0,
-    panX: 0, panY: 0, scale: 1, zoom: 1, shade: 1, lifts: new Float32Array(SIDES.length * BOOK.signatures),
+    panX: 0, panY: 0, scale: 1, zoom: SPIN_ZOOM, shade: 1, selected: -1, highlight: -1, lifts: new Float32Array(SHEETS),
     width: innerWidth, height: innerHeight, grid: false, proof: 'white',
   };
   const pose = new Quaternion(), spin = new Quaternion(), direction = new Vector3();
-  const phase = Math.random() * Math.PI * 2;
+  const orbitStart = new Quaternion();
+  const phase = Math.random() < .5 ? -1 : 1;
   let auto = !!context && !reduced, elapsed = 0;
-  let zoom = 1, fullSize = false;
+  let zoom: number = SPIN_ZOOM, modelZoom: number = zoom, fullSize = false;
+  let idleTimer = 0, modelShadow = true, picked = -1;
   let shiftX = 0, shiftY = 0, panX = 0, panY = 0;
   let focusX = 0, destinationX = 0, opening = true, reverse = false;
   let followFrom = 0, followStart = 0;
   let hover = -1, scrubbing = false;
+  let hoverX = 0, hoverY = 0;
   let drag: { id: number; x: number; y: number; pan: boolean; moved: boolean; slot: number } | undefined;
   let raf = 0, last = 0;
   const animate = () => { if (!raf) raf = requestAnimationFrame(tick); };
-  const baseScale = () => {
-    const { width: w, height: h, focus, explosion } = view;
-    const base = modelScale(w,h);
-    return base + (focusScale(w,h) - base) * focus + (arrayLayout(w,h).scale - base) * explosion;
-  };
+  function idle() {
+    window.clearTimeout(idleTimer);
+    if (!webgl || reduced || modes.mode !== 'model' || auto) return;
+    idleTimer = window.setTimeout(() => {
+      if (pages.active || modes.active || drag || scrubbing) { idle(); return; }
+      elapsed = 0;
+      orbitStart.copy(pose);
+      auto = true;
+      shiftX = shiftY = 0;
+      fullSize = false;
+      zoom = SPIN_ZOOM;
+      animate();
+    },IDLE_MS);
+  }
+  function changeMode(to: Mode, selected = -1) {
+    if (to === modes.mode) return;
+    if (to === 'exploded' && modes.explosion && pages.active) {
+      pages.land(pages.target);
+      view.at = pages.at;
+      view.band = 1;
+    }
+    if (modes.mode === 'model') modelShadow = shadows.checked;
+    shadows.checked = to === 'model' ? modelShadow : to === 'exploded';
+    view.selected = selected;
+    fullSize = false;
+    delete root.dataset.tools;
+    modes.go(to,selected >= 0);
+    idle();
+    animate();
+  }
   function frame() {
-    const half = view.width * .48 / (focusScale(view.width, view.height) * zoom);
-    destinationX = opening ? 0 : followLeaf(pages.target, destinationX, view.gap, half, reverse);
+    const half = view.width / (2 * focusScale(view.width, view.height));
+    const x = picked >= 0 ? wingCenter(PARTS[picked],view.gap)
+      : opening ? 0 : followLeaf(pages.target, destinationX, view.gap, half, reverse);
+    destinationX = boundFrame(pages.target,x,view.gap,half);
   }
   function follow() {
     followFrom = focusX;
@@ -64,17 +95,20 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   function point(slot: number) {
     if (slot === hover) return;
     hover = slot;
+    view.highlight = slot;
     if (slot < 0) delete root.dataset.hover;
-    else root.dataset.hover = (slot < BOOK.signatures ? 'L' : 'R') + pad(1 + slot % BOOK.signatures);
+    else root.dataset.hover = PARTS[slot].page.id;
     animate();
   }
   let previous = '';
   function publish() {
     const at = Math.round(view.at);
-    const state = [at, view.gap, view.grid, view.proof, pages.active, modes.mode, modes.active, fullSize, auto, shadows.checked, scrubbing].join('/');
+    const state = [at, view.gap, view.grid, view.proof, pages.active, modes.mode, modes.active, fullSize, auto, shadows.checked, scrubbing, picked].join('/');
     if (previous === state) return;
     previous = state;
-    const q = Math.min(BOOK.signatures - 1, Math.floor(at / PER_SIGNATURE));
+    const q = picked >= 0 ? PARTS[picked].page.signature - 1 : Math.min(BOOK.signatures - 1, Math.floor(at / PER_SIGNATURE));
+    if (picked >= 0) root.dataset.page = PARTS[picked].page.id;
+    else delete root.dataset.page;
     if (!scrubbing) progress.valueAsNumber = at;
     label.value = pad(at,3) + ' / ' + TURNS;
     progress.setAttribute('aria-valuetext', `第 ${q+1} 首，已翻 ${at} 叶，共 ${TURNS} 叶`);
@@ -99,9 +133,11 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     };
     if (auto) {
       elapsed += dt / 1000;
-      const a = phase + elapsed * .155;
-      direction.set(.58 * Math.cos(a), Math.sin(a), .32 * Math.sin(a * 1.38)).normalize();
-      pose.premultiply(spin.setFromAxisAngle(direction, AUTO_SPEED * dt * .001 * ease((elapsed - .34) / 1.4))).normalize();
+      const a = phase * AUTO_SPEED * elapsed * ease(elapsed / 1.4);
+      pose.copy(orbitStart)
+        .premultiply(spin.setFromAxisAngle(direction.set(0,1,0),a))
+        .premultiply(spin.setFromAxisAngle(direction.set(1,0,0),.78*Math.sin(a*1.5)))
+        .premultiply(spin.setFromAxisAngle(direction.set(0,0,1),.19*Math.sin(a*.5)));
     }
     if (reduced || auto || view.attitude.angleTo(pose) < .001) view.attitude.copy(pose);
     else {
@@ -109,23 +145,31 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
       pending = true;
     }
     const front = view.attitude.angleTo(identity) < .001 && pose.angleTo(identity) < .001;
-    // Never turn a paper while the spines are separated or the model is
-    // facing away. An exploded selection folds back before its page seek.
-    if (pages.active && front && !modes.explosion) {
+    // Only the keys and progress rail trigger the physical flipping sequence.
+    if (pages.active && front && !modes.explosion && view.selected < 0) {
       pages.advance(dt, reduced);
       view.at = pages.at;
       view.band = pages.band;
       if (!pages.running) frame();
+      if (!pages.active) focusX = destinationX;
     }
     modes.advance(dt, reduced, front && !pages.active);
     view.focus = modes.focus;
     view.explosion = modes.explosion;
+    if (!modes.active) view.selected = -1;
     view.shade = damp(view.shade, Number(shadows.checked), 55);
-    for (let i = 0; i < view.lifts.length; i++) {
-      view.lifts[i] = damp(view.lifts[i], Number(hover === i), 71);
+    if (view.explosion && view.selected < 0) for (let i = 0; i < view.lifts.length; i++) {
+      const goal = wave(i,hover);
+      view.lifts[i] = damp(view.lifts[i], goal, 62 + 86*(1-goal));
     }
-    view.zoom = damp(view.zoom, zoom, 78);
-    view.scale = baseScale() * view.zoom;
+    const { width:w, height:h, focus, explosion } = view;
+    modelZoom = damp(modelZoom, zoom, auto ? 255 : 107);
+    const share = Math.max(0,1-focus-explosion);
+    view.zoom = 1 + share*(modelZoom-1);
+    view.scale = view.selected >= 0 ? focusScale(w,h)
+      : modelScale(w,h)*modelZoom*share + focusScale(w,h)*focus + arrayLayout(w,h).scale*explosion;
+    const mask = view.selected >= 0 ? ease(focus/.34) : ease(focus);
+    canvas.style.setProperty('--paper-mask', String(mask));
     // Wait for the lift before following a landing. In a fast run keep
     // the camera still, then follow the final leaf once on release.
     if (pages.active && !pages.running && pages.target !== followStart) {
@@ -134,13 +178,14 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     } else if (!pages.running) focusX = damp(focusX, destinationX, 86, .012);
     panX = damp(panX, shiftX, drag ? 34 : 74, .01);
     panY = damp(panY, shiftY, drag ? 34 : 74, .01);
-    view.panX = panX - view.focus * focusX * view.scale;
+    const center = view.selected >= 0 ? focusX : view.focus * focusX;
+    view.panX = panX - center * view.scale;
     view.panY = panY;
     renderer.render(view);
     publish();
     Object.assign(canvas.dataset, {
       scale: view.scale, zoom: view.zoom, rotation: view.attitude.angleTo(identity),
-      focus: view.focus, explosion: view.explosion, center: focusX * view.focus, at: view.at,
+      focus: view.focus, explosion: view.explosion, center, at: view.at,
     });
     if (pending || auto || modes.active || pages.active) animate();
     else last = 0;
@@ -149,6 +194,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   function freeze() {
     if (auto) pose.identity();
     auto = false;
+    idle();
     animate();
   }
   function faceFront() {
@@ -161,21 +207,33 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   }
   function navigate(delta: number, hold = false) {
     faceFront();
-    if (modes.mode === 'exploded') modes.go('model');
+    picked = -1;
+    if (modes.mode === 'exploded') changeMode('focus');
     reverse = delta < 0;
     opening = false;
     pages.step(delta, hold);
     webgl?.prepareLanding(pages.at, pages.target);
     follow();
   }
-  function seek(target: number, signature = false, lock = false) {
+  function seek(target: number, signature = false) {
     faceFront();
-    if (lock || modes.mode === 'exploded') modes.go('focus');
+    picked = -1;
+    if (modes.mode === 'exploded') changeMode('focus');
     reverse = false;
     opening = signature || target === 0;
     pages.seek(target);
     webgl?.prepareLanding(pages.at, pages.target);
     follow();
+  }
+  function extract(slot: number) {
+    faceFront();
+    picked = slot;
+    pages.land(PARTS[slot].turn);
+    view.at = pages.at;
+    view.band = 1;
+    follow();
+    focusX = destinationX;
+    changeMode('focus',slot);
   }
   function releaseKey() {
     if (!pages.hold) return;
@@ -189,10 +247,10 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     const code = e.code;
     if (code === 'Digit1' || code === 'Numpad1') {
       e.preventDefault();
+      if (modes.mode !== 'model') return;
       faceFront();
-      if (modes.mode === 'exploded') modes.go('model');
       fullSize = true;
-      zoom = actual / (modes.mode === 'focus' ? focusScale : modelScale)(view.width, view.height);
+      zoom = actual / modelScale(view.width, view.height);
       frame();
       return;
     }
@@ -208,14 +266,14 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
         releaseKey();
         faceFront();
         fullSize = false;
-        modes.cycle();
+        changeMode(modes.mode === 'model' ? 'focus' : modes.mode === 'focus' ? 'exploded' : 'model');
         break;
       case 'Escape': case 'Digit0':
         faceFront();
         releaseKey();
-        modes.go('model');
+        changeMode('model');
         fullSize = false;
-        zoom = 1;
+        zoom = REST_ZOOM;
         frame();
         break;
       case 'KeyG': view.grid = !view.grid; break;
@@ -232,17 +290,27 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
 
   function pick(e: PointerEvent) {
     if (modes.mode !== 'exploded' || modes.active || controlled(e)) return -1;
-    return pickSignature(e.clientX, e.clientY, view.width, view.height, view.zoom, hover);
+    // The wave can move a second page under a stationary pointer. Retain
+    // the original hit until the reader actually moves to a different wing.
+    if (hover >= 0 && Math.hypot(e.clientX-hoverX,e.clientY-hoverY) < 4) return hover;
+    hoverX = e.clientX;
+    hoverY = e.clientY;
+    return pickWing(hoverX,hoverY,arrayLayout(view.width,view.height),view.lifts);
   }
   function press(e: PointerEvent) {
     if (e.button !== 0 || controlled(e) || drag) return;
     const slot = pick(e);
-    if (modes.mode === 'exploded' && slot < 0) return;
     auto = false;
+    idle();
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: e.shiftKey, moved: false, slot };
     if (e.pointerType !== 'touch') root.setPointerCapture(e.pointerId);
   }
   function move(e: PointerEvent) {
+    if (modes.mode === 'focus') {
+      if (e.clientY >= view.height - Math.max(88,.096*view.height) || controlled(e) || scrubbing) root.dataset.tools = 'true';
+      else delete root.dataset.tools;
+    }
+    if (!auto && modes.mode === 'model') idle();
     if (!drag || drag.id !== e.pointerId) { point(pick(e)); return; }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx,dy) < 4) return;
@@ -266,32 +334,42 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     drag = undefined;
     delete root.dataset.drag;
     if (e.type !== 'pointerup' || moved) return;
-    if (slot >= 0 && slot === pick(e)) seek((slot % BOOK.signatures) * PER_SIGNATURE, true, true);
-    else faceFront();
+    if (slot >= 0) extract(slot);
+    else {
+      faceFront();
+      if (modes.mode === 'model') { fullSize = false; zoom = REST_ZOOM; }
+      if (modes.mode === 'focus' && e.pointerType === 'touch') root.toggleAttribute('data-tools');
+    }
   }
   function wheel(e: WheelEvent) {
     e.preventDefault();
-    if (controlled(e) || !e.deltaY) return;
-    freeze();
+    if (modes.mode !== 'model' || controlled(e) || !e.deltaY) return;
+    auto = false;
+    idle();
     point(-1);
     const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? view.height : 1);
+    const background = root.querySelector<HTMLElement>('[data-intro-scroller]');
+    if (background) background.scrollTop += pixels;
     const factor = Math.exp(clamp(-pixels * WHEEL_GAIN * (e.ctrlKey ? 5 : 1), -.55, .55));
     fullSize = false;
     zoom = clamp(zoom * factor, .24, 7);
-    frame();
+    animate();
   }
   function distance() {
     view.gap = axis.valueAsNumber;
     axis.setAttribute('aria-valuetext', view.gap + ' mm');
     separation.value = view.gap + ' mm';
     frame();
+    if (!pages.active) focusX = destinationX;
     animate();
   }
   function resize() {
     view.width = innerWidth;
     view.height = innerHeight;
-    if (fullSize) zoom = actual / baseScale();
+    if (fullSize) zoom = actual / modelScale(view.width,view.height);
     frame();
+    if (!pages.active) focusX = destinationX;
+    point(-1);
     animate();
   }
   root.addEventListener('pointerdown', press, options);
@@ -299,7 +377,8 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   root.addEventListener('pointerup', release, options);
   root.addEventListener('pointercancel', release, options);
   root.addEventListener('lostpointercapture', release, options);
-  root.addEventListener('pointerleave', () => point(-1), options);
+  root.addEventListener('pointerleave', () => { point(-1); delete root.dataset.tools; }, options);
+  root.addEventListener('click', () => root.dispatchEvent(new Event('book-align')), options);
   root.addEventListener('wheel', wheel, { ...options, passive: false, capture: true });
   root.addEventListener('contextmenu', e => {
     if (e.button !== 2 || controlled(e) || e.ctrlKey) return;
@@ -331,6 +410,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   });
   return () => {
     window.clearTimeout(warm);
+    window.clearTimeout(idleTimer);
     cancelAnimationFrame(raf);
     abort.abort();
     renderer.dispose();

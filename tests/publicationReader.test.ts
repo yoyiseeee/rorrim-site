@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BOOK, PER_SIGNATURE, SPAN, TURNS, folio, position } from '../app/components/publication/binding';
-import { arrayLayout, pickSignature, sheetParts } from '../app/components/publication/explosion';
-import { createTransport, createViews, followLeaf, modelScale, focusScale, readingFrame, SIGNATURE_STARTS } from '../app/components/publication/readingMotion';
+import { BOOK, LEAVES, PER_SIGNATURE, SPAN, TURNS, exposed, folio, position } from '../app/components/publication/binding';
+import { arrayLayout, pickWing, PARTS, SHEETS, wave, wingPose, wingCenter } from '../app/components/publication/explosion';
+import { boundFrame, createTransport, createViews, followLeaf, modelScale, focusScale, readingFrame, SIGNATURE_STARTS } from '../app/components/publication/readingMotion';
+import { sectionCuts, STATIONS } from '../app/components/publication/bindingMesh';
 import { stacks } from '../app/components/publication/paper';
 
 test('fixed framing, four alternating actions, short pages only move a clipped edge', () => {
   assert.equal(modelScale(1920,1080),1920/1070);
-  assert.equal(focusScale(1920,1080),1080*.874/300);
+  assert.equal(focusScale(1920,1080),1080/300);
   assert.equal(readingFrame(0,0).kind,'cover');
   assert.equal(readingFrame(TURNS,0).kind,'last');
   assert.deepEqual([5,6,7,8].map(n => readingFrame(n,0).kind),['L-short','R-long','L-long','R-short']);
@@ -33,66 +34,97 @@ test('fixed framing, four alternating actions, short pages only move a clipped e
   }
 });
 
-test('a signature click always passes through the intact model and never scales a page independently', () => {
+
+test('a direct transition between locked reading and folded papers has no model detour', () => {
   const modes = createViews();
-  modes.cycle();
-  for(let i=0; i<45; i++) modes.advance(16,false,true);
-  assert.equal(modes.focus,1);
+  modes.go('focus');
+  modes.advance(600,false,true);
   for (const mode of ['exploded','focus'] as const) {
-    modes.go(mode);
-    let upright = 0;
-    for(let i=0; i<130; i++) {
+    modes.go(mode,mode === 'focus');
+    for (let i=0; i<50; i++) {
       modes.advance(16,false,true);
-      assert.equal(modes.explosion * modes.focus,0);
-      if (!modes.explosion && !modes.focus) upright++;
+      assert.ok(Math.abs(modes.focus+modes.explosion-1)<1e-8);
+      if (i === 18) assert.ok(modes.focus>0 && modes.explosion>0);
     }
-    assert.ok(upright >= 3);
     assert.equal(modes.active,false);
     assert.equal(mode === 'exploded' ? modes.explosion : modes.focus,1);
   }
   modes.go('exploded');
-  for (let i=0;i<100;i++) modes.advance(16,false,false);
-  assert.equal(modes.focus,0);
-  assert.equal(modes.explosion,0);
+  modes.advance(160,false,true);
+  const halfway = modes.explosion;
+  modes.go('focus');
+  modes.advance(20,false,true);
+  assert.ok(modes.explosion < halfway && modes.explosion > 0);
   modes.go('model');
-  assert.equal(modes.active,false);
-  modes.go('exploded');
-  modes.advance(16,true,true);
-  modes.go('model');
-  modes.advance(160,false,false);
-  modes.cycle();
-  modes.cycle();
-  for(let i=0;i<80;i++) modes.advance(16,false,false);
-  assert.equal(modes.explosion,0);
-  assert.equal(modes.active,true);
-  for(let i=0;i<80;i++) modes.advance(16,false,true);
-  assert.equal(modes.explosion,1);
+  modes.advance(1,true,true);
+  assert.equal(modes.explosion + modes.focus,0);
 });
 
-test('all 24 signature picks agree with the two rows and all 192 asymmetric folds close at their own spine', () => {
-  const parts = sheetParts();
-  assert.equal(parts.length,TURNS);
-  for (const zoom of [.75,1,1.25]) {
-    const { pitch, row, y, lift } = arrayLayout(1920,1080);
-    for (let slot=0; slot<2*BOOK.signatures; slot++) {
-      const col=slot%BOOK.signatures;
-      const cx=960+(col-5.5)*pitch*zoom, cy=540+y+(slot<12?-.5:.5)*row*zoom;
-      assert.equal(pickSignature(cx,cy,1920,1080,zoom,-1),slot);
-      assert.equal(pickSignature(cx,cy-lift*zoom,1920,1080,zoom,slot),slot);
+test('reading uses the whole paper height, centres narrow covers and stops at both trimmed edges', () => {
+  for (const [w,h] of [[1920,1080],[1440,900],[2560,960],[390,844]]) {
+    const scale = focusScale(w,h), half = w/(2*scale);
+    assert.equal(h,scale*300);
+    for (const gap of [0,3,200]) for (let turn=0;turn<=TURNS;turn++) {
+      const spans = exposed(turn,gap);
+      const a = spans[0].start, b = spans[spans.length - 1].end;
+      for (const side of [-1,1]) {
+        const x = boundFrame(turn,side*900,gap,half);
+        if (b-a >= 2*half) {
+          assert.ok(x-half >= a-1e-6 && x+half <= b+1e-6);
+        } else assert.equal(x,(a+b)/2);
+      }
     }
   }
-  assert.equal(pickSignature(0,0,1920,1080,1,-1),-1);
-  for (let slot=0; slot<24; slot++) for (let sheet=0;sheet<BOOK.sheetCount;sheet++) {
-    const pair = parts.filter(part => part.slot===slot && part.sheet===sheet);
-    assert.equal(pair.length,2);
-    const [a,b]=pair;
-    assert.equal(a.side,slot<12?'L':'R');
-    assert.equal(a.side,b.side);
-    assert.equal(a.width+b.width,SPAN);
-    assert.notEqual(a.mate,b.mate);
-    const start = SIGNATURE_STARTS[slot%BOOK.signatures];
-    assert.equal((a.leaf+b.leaf) - start,PER_SIGNATURE/2 - 1);
-    assert.equal(folio(a.side,start+1).signature,slot%BOOK.signatures+1);
+});
+
+test('the projected hit and physical landing agree on both wings of all 192 folded sheets', () => {
+  const lifts = new Float32Array(SHEETS);
+  const pages = createTransport();
+  const grid = arrayLayout(1920,1080);
+  assert.equal(PARTS.length,TURNS);
+  assert.equal(pickWing(0,0,grid,lifts),-1);
+  for (const [i,part] of PARTS.entries()) {
+    const p=wingPose(part,grid,0);
+    const x=p.x+p.dx*.07, y=p.y+p.dy*.07+(part.mate?0:-p.height*.493);
+    assert.equal(pickWing(x,y,grid,lifts),i);
+    assert.equal(wave(part.index,i),1);
+    assert.ok(wave(part.index+1,i)<1);
+    assert.equal(wave((part.index+96)%192,i),0);
+    assert.equal(PARTS[i^1].width+part.width,SPAN);
+    assert.equal(PARTS[i^1].index,part.index);
+    assert.equal(PARTS[i^1].leaf+part.leaf-SIGNATURE_STARTS[part.slot%BOOK.signatures],PER_SIGNATURE/2-1);
+    assert.equal(folio(part.side,part.page.page).sheet,part.sheet+1);
+    pages.seek(i);
+    pages.advance(150,false);
+    pages.land(part.turn);
+    assert.equal(pages.at,part.turn);
+    assert.equal(pages.active,false);
+    assert.equal(pages.band,1);
+    for (const gap of [0,3,200]) {
+      const found=exposed(part.turn,gap).find(s=>s.id===part.page.id)!;
+      assert.equal(found.end-found.start,part.width);
+      const half=1920/7.2;
+      const center=boundFrame(part.turn,wingCenter(part,gap),gap,half);
+      assert.ok(found.start>=center-half-1e-6 && found.end<=center+half+1e-6);
+    }
+  }
+});
+
+test('each paper block has continuous cut edges covering both short and projecting portions', () => {
+  assert.ok(STATIONS.every(y=>Math.abs(y)<BOOK.height/2));
+  for (let i=0; i<=TURNS; i++) {
+    const { blocks,surfaces }=stacks(i,3);
+    for (const b of blocks) {
+      const cuts = sectionCuts(b);
+      assert.ok(cuts.length===1 || cuts.length===2);
+      for (const cut of cuts) {
+        assert.ok(cut.low >= 0 && cut.high <= LEAVES*BOOK.caliper && cut.high>cut.low);
+        const area = surfaces.filter(s => s.page.side===b.side && s.page.leaf>=b.from &&
+          s.page.leaf<b.to && s.page.width>cut.start);
+        assert.equal(Math.min(...area.map(s=>s.z)),cut.low);
+        assert.equal(Math.max(...area.map(s=>s.z)),cut.high);
+      }
+    }
   }
 });
 

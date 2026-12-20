@@ -1,147 +1,172 @@
 import * as THREE from 'three';
-import { BOOK, LEAVES, PER_SIGNATURE, SIDES, SPAN, TURNS, folio } from './binding';
+import { BOOK, LEAVES, PER_SIGNATURE, SIDES, SPAN, TURNS, folio, position } from './binding';
 import type { View } from './bookRenderer';
 
-const N = BOOK.signatures;
-const ROWS = SIDES.length;
-const DEPTH = LEAVES * BOOK.caliper;
+const N = BOOK.signatures, S = BOOK.sheetCount;
+const SLOPE = .53, REAR = .62, FRONT = 1.08;
+export const SHEETS = N * S * 2;
 
-// A column is a signature, a row is a volume. All offsets are screen-space
-// distances at 1×. Pointer picking uses this same layout at the user's zoom.
+// Each paper is folded along a vertical hinge. The two directions are
+// rotations about that hinge, seen from above at a common elevation.
+export function sheetParts() {
+  const result = [];
+  for (const side of SIDES) for (let q = 0; q < N; q++) {
+    const slot = q + (side === 'L' ? 0 : N);
+    for (let sheet = 0; sheet < S; sheet++) for (const mate of [false,true]) {
+      const leaf = q * S * 2 + (mate ? 2*S - 1 - sheet : sheet);
+      const page = folio(side, 2*leaf + (mate ? 2 : 1));
+      const turn = 2*leaf + Number(side === 'R') + Number(mate);
+      const yaw = mate ? FRONT : REAR;
+      result.push({
+        page, turn, side, leaf, width: page.width, mate, slot, sheet, index: slot*S + sheet,
+        dx: Math.cos(yaw) * page.width,
+        dy: (mate ? 1 : -1) * Math.sin(yaw) * Math.sin(SLOPE) * page.width,
+      });
+    }
+  }
+  return result;
+}
+export const PARTS = sheetParts();
+export type Part = typeof PARTS[number];
+
 export function arrayLayout(width: number, height: number) {
-  const pitch = width * 0.967 / N;
-  const row = height * 0.438;
-  const scale = Math.min(pitch / 144, row / 458);
-  return { pitch, row, scale, lift: Math.min(42, row * 0.083), y: -height * 0.028 };
+  const pitch = width * .95 / N;
+  const row = Math.min(height * .31,pitch * 2.24);
+  const scale = Math.min(pitch / 490, row / 682);
+  return { pitch, row, scale, lift: Math.min(58, row * .19), width, height, paperHeight: BOOK.height * Math.cos(SLOPE) * scale };
+}
+type Layout = ReturnType<typeof arrayLayout>;
+export function wingPose(part: Part, grid: Layout, lift: number) {
+  const sign = part.side === 'L' ? 1 : -1;
+  const { scale, pitch, row, width, height, paperHeight } = grid;
+  const x = width/2 + (part.slot % N - (N-1)/2)*pitch + sign*(part.sheet*27-217)*scale;
+  const y = height*.47 - sign*row/2 + ((part.sheet-3.5)*17-21)*scale - lift*grid.lift;
+  return { x, y, dx: sign*part.dx*scale, dy: part.dy*scale, height: paperHeight };
 }
 
-export function pickSignature(x: number, y: number, w: number, h: number, zoom: number, current: number) {
-  const grid = arrayLayout(w, h);
-  const wx = (x - w / 2) / zoom, wy = (y - h / 2 - grid.y) / zoom;
-  const col = Math.floor(wx / grid.pitch + N / 2);
-  if (col < 0 || col >= N || Math.abs(wx - (col - (N - 1) / 2) * grid.pitch) > grid.scale * 72) return -1;
-  for (let r = 0; r < ROWS; r++) {
-    const slot = r * N + col;
-    const d = wy - (r - 0.5) * grid.row;
-    if (d >= -204 * grid.scale - (current === slot ? grid.lift : 0) && d <= 204 * grid.scale) return slot;
+export function pickWing(x: number, y: number, grid: Layout, lifts: Float32Array) {
+  // Same projected parallelograms and draw order as the mesh. No oversized
+  // rectangular hit areas bridging gaps or picking an occluded page.
+  for (let i = PARTS.length - 1; i >= 0; i--) {
+    const part = PARTS[i];
+    const p = wingPose(part,grid,lifts[part.index]);
+    const u = (x-p.x)/p.dx;
+    if (u < 0 || u > 1) continue;
+    if (Math.abs(y - p.y - u*p.dy) <= p.height/2) return i;
   }
   return -1;
 }
 
-// Keep an explicit half-sheet for each physical leaf. The two halves on
-// one folded sheet have a common pivot and the same sheet displacement.
-export function sheetParts() {
-  const parts = [];
-  for (const side of SIDES) {
-    for (let i = 0; i < LEAVES; i++) {
-      const page = folio(side, 2 * i + 1);
-      parts.push({
-        side, leaf: i, width: page.width, mate: page.local > PER_SIGNATURE / 2,
-        slot: (side === 'R' ? N : 0) + page.signature - 1, sheet: page.sheet - 1,
-      });
-    }
-  }
-  return parts;
+export function wave(index: number, hover: number) {
+  if (hover === -1) return 0;
+  const current = PARTS[hover].index;
+  if (Math.floor(index/(N*S)) !== Math.floor(current/(N*S))) return 0;
+  const d = Math.abs(index - current);
+  return Math.exp(-.098*d*d);
 }
 
+export function wingCenter(part: Part, gap: number) {
+  const p = position(part.side,part.leaf,part.mate,gap);
+  return (p.start + p.end)/2;
+}
+
+// All 384 printed wings share a single draw. Their projection and depth
+// ordering are explicit, so a pointer can resolve even the small rear wing.
 export function createExplosion() {
-  const geo = new THREE.PlaneGeometry(1, 1, 22, 1);
-  const leaves = new THREE.InstancedBufferAttribute(new Float32Array(TURNS * 4), 4);
-  for (const [i, p] of sheetParts().entries()) {
-    leaves.setXYZW(i, p.leaf, p.width, p.slot, p.sheet);
-  }
-  geo.setAttribute('leaf', leaves);
+  const geo = new THREE.PlaneGeometry(1,1);
+  const desc = new THREE.InstancedBufferAttribute(new Float32Array(TURNS*4),4);
+  const pose = new THREE.InstancedBufferAttribute(new Float32Array(TURNS*4),4);
+  pose.setUsage(THREE.DynamicDrawUsage);
+  // Front to back lets the depth buffer reject covered sheets before
+  // sampling their artwork during the first frames of separation.
+  PARTS.forEach((p,i) => desc.setXYZW(TURNS-1-i,p.leaf,p.width,p.slot,p.page.local-1));
+  geo.setAttribute('leaf',desc);
+  geo.setAttribute('wing',pose);
   const u = {
-    travel: { value: 0 }, at: { value: 0 }, span: { value: SPAN }, shade: { value: 1 },
-    arrayPitch: { value: new THREE.Vector4() }, lift: { value: new Float32Array(ROWS * N) },
-    atlas: { value: null as THREE.CanvasTexture | null },
+    amount: { value: 0 }, at: { value: 0 }, span: { value: Number(SPAN) }, shade: { value: 1 },
+    viewport: { value: new THREE.Vector3() }, chosen: { value: -1 }, highlighted: { value: -1 },
+    atlas: { value: null as THREE.Texture | null }, page: { value: null as THREE.Texture | null },
   };
   const material = new THREE.ShaderMaterial({
     uniforms: u, side: THREE.DoubleSide,
     vertexShader: `
-      uniform float at, travel, span;
-      uniform vec4 arrayPitch;
-      uniform float lift[${N * ROWS}];
-      attribute vec4 leaf;
+      uniform float at, amount, span, chosen, highlighted;
+      uniform vec3 viewport;
+      attribute vec4 leaf, wing;
       varying vec2 st, cell;
-      varying float dir, fold, sizeMM, level;
-      const float pi = 3.141592654;
-      void main(){
-        float idx = leaf.x, slot = leaf.z, sheet = leaf.w;
-        float col = mod(slot,${N}.), row = floor(slot/${N}.);
-        float local = mod(idx, ${PER_SIGNATURE / 2}.);
-        dir = 1. - 2.*row;
-        float turned = step(2.*idx+row+.5, at);
-        float mate = step(${BOOK.sheetCount}.,local);
-        float delay = col * .009 + sheet * .006;
-        float t = smoothstep(delay, .86 + delay, travel);
-        float open = smoothstep(.1,1.,t);
-        float theta = pi * mix(turned, mate, open);
-        float depth = mix(${LEAVES}. - idx, idx + 1., turned) * ${BOOK.caliper};
-        float n = mix(${LEAVES}. - floor((at + 1.-row)*.5),floor((at + 1.-row)*.5),turned);
-        float amount = uv.x * leaf.y;
-        depth += max(0., ${DEPTH} - 2.*n*${BOOK.caliper}) * (1.-smoothstep(0.,88.,amount));
-        level = sheet / ${BOOK.sheetCount - 1}.;
-        float layer = (level-.5)*87.;
-        vec3 p = vec3(dir*amount*cos(theta), (uv.y-.5)*${BOOK.height}.,
-          mix(depth,layer + ${DEPTH / 2}, t) + amount*sin(theta));
-        // Rotate each unfolded signature locally about its spine. A small
-        // pitch reveals the alternating fore-edges of all eight sheets.
-        // Once the binding is free, gently fan the offset sheets towards
-        // their centres so one long fore-edge doesn't hide the next short one.
-        float offset = dir * (1. - 2.*mod(sheet,2.));
-        p.x += dir * offset * 94. * open;
-        float turn = dir * mix(0., 1.47, t);
-        float tilt = -.212 * t;
-        float z = p.z-${DEPTH / 2};
-        p.xz = vec2(p.x*cos(turn) + z*sin(turn), -p.x*sin(turn) + z*cos(turn));
-        p.yz = vec2(p.y*cos(tilt)-p.z*sin(tilt),p.y*sin(tilt)+p.z*cos(tilt));
-        p.y += t*((level-.5)*20. + offset*7.);
-        p.x -= dir * span*.5 * (1.-t);
-        p.z += ${DEPTH / 2};
+      varying float pick, mate, sizeMM, hot;
+      void main() {
+        float i = ${TURNS-1}.-float(gl_InstanceID);
+        hot = 1.-step(.5,abs(i-highlighted));
+        pick = 1.-step(.5,abs(i-chosen));
+        float row = step(${N}.,leaf.z);
+        mate = mod(i,2.);
+        float signX = 1. - 2.*row;
+        float turned = step(2.*leaf.x+row+.5,at);
+        float edge = signX*(1.-2.*turned);
+        float ux = edge>0. ? uv.x : 1.-uv.x;
+        float z = mix(${LEAVES}.-leaf.x,leaf.x+1.,turned) * ${BOOK.caliper};
+        vec3 p = vec3(-signX*span*.5+edge*ux*leaf.y, (uv.y-.5)*${BOOK.height}., z);
         vec4 clip = projectionMatrix * modelViewMatrix * vec4(p,1.);
-        clip.xy += t * clip.w * vec2((col-${(N - 1) / 2})*arrayPitch.x,
-          (.5-row)*arrayPitch.y + arrayPitch.z + lift[int(slot)]*arrayPitch.w);
-        gl_Position = clip;
-        st = uv;
-        cell = vec2(local*2.,slot);
+        float along = row>.5 ? 1.-uv.x : uv.x;
+        vec2 xy = wing.xy + along*wing.zw + vec2(0.,(.5-uv.y)*viewport.z);
+        vec3 slot = vec3(xy.x*2./viewport.x-1.,1.-xy.y*2./viewport.y,.72-1.5*i/${TURNS}.);
+        vec3 ndc = mix(clip.xyz / clip.w,slot,amount);
+        if (chosen >= 0.) {
+          float t = 1.-amount;
+          if (pick > .5) {
+            float rise = smoothstep(0.,.23,t)*(1.-smoothstep(.23,1.,t));
+            slot.y += .31*rise;
+            ndc = mix(slot,clip.xyz/clip.w,smoothstep(.12,1.,t));
+            ndc.z = -.97;
+          } else ndc = t>=.34 ? vec3(2.) : slot;
+        }
+        gl_Position = vec4(ndc,1.);
         sizeMM = leaf.y;
-        fold = t;
+        cell = vec2(leaf.w,leaf.z);
+        st = uv;
       }`,
     fragmentShader: `
-      uniform float shade;
-      uniform sampler2D atlas;
+      uniform float shade, amount, chosen;
+      uniform sampler2D atlas, page;
       varying vec2 st, cell;
-      varying float dir, fold, sizeMM, level;
-      void main() {
-        bool verso = gl_FrontFacing != (dir>0.);
-        vec2 uv = vec2(gl_FrontFacing ? st.x : 1.-st.x,st.y);
-        vec2 sampleAt = (cell + vec2(verso ? 1. : 0., 0.) + vec2(uv.x,1.-uv.y))
-                      / vec2(${PER_SIGNATURE}.,${N * ROWS}.);
-        vec3 ink = texture2D(atlas,vec2(sampleAt.x,1.-sampleAt.y)).rgb;
-        float gutter = st.x * sizeMM;
-        float d = min((1.-st.x)*sizeMM, min(st.y,1.-st.y)*${BOOK.height}.);
-        float ruled = .48*(1.-smoothstep(.08,.97,d / max(fwidth(d),.01)));
-        float tone = .994 - .14*exp(-gutter/4.4) - .08*exp(-gutter/.8);
-        tone -= fold * (.022 + .075*(1.-level) + .12 * exp(-d/6.));
-        tone -= mix(.12*exp(-d/.4),ruled,fold);
-        gl_FragColor = vec4(ink * mix(1.-.38*ruled*fold,tone,shade),1.);
+      varying float pick, mate, sizeMM, hot;
+      void main(){
+        float t = 1.-amount;
+        vec2 p = (cell+vec2(st.x,1.-st.y))/vec2(${PER_SIGNATURE}.,${2*N}.);
+        vec3 ink = pick>.5 ? texture2D(page,st).rgb : texture2D(atlas,vec2(p.x,1.-p.y)).rgb;
+        vec2 d = min(st,1.-st)/max(fwidth(st),vec2(.000001));
+        float border = 1.-smoothstep(.18,1.18,min(d.x,d.y));
+        float crease = exp(-min(st.x,1.-st.x)*sizeMM/18.);
+        float depth = (.125-.084*mate) + .12*crease;
+        float edge = max((.5+.44*hot)*border,depth*shade*(1.-hot));
+        float strength = pick>.5 ? 1.-smoothstep(.22,.92,t) : amount;
+        vec3 color = ink*(1.-edge*strength);
+        if (chosen>=0. && pick<.5) color = mix(color,vec3(1.),smoothstep(.01,.34,t));
+        gl_FragColor = vec4(color,1.);
       }`,
   });
-  const mesh = new THREE.InstancedMesh(geo, material, TURNS);
+  const mesh = new THREE.InstancedMesh(geo,material,TURNS);
   mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
   mesh.visible = false;
-  function update(view: View, atlas: THREE.CanvasTexture) {
+  function update(view: View, atlas: THREE.Texture, chosen: THREE.Texture) {
+    const grid = arrayLayout(view.width,view.height);
+    for (let i=0;i<PARTS.length;i++) {
+      const part = PARTS[i];
+      const p = wingPose(part,grid,view.lifts[part.index]);
+      pose.setXYZW(TURNS-1-i,p.x,p.y,p.dx,p.dy);
+    }
+    pose.needsUpdate = true;
     u.atlas.value = atlas;
-    const { width, height, zoom } = view;
-    const grid = arrayLayout(width, height);
-    u.arrayPitch.value.set(2 * grid.pitch * zoom / width, 2 * grid.row * zoom / height,
-      -2 * grid.y / height, 2 * grid.lift * zoom / height);
+    u.page.value = chosen;
+    u.viewport.value.set(view.width,view.height,grid.paperHeight);
     u.at.value = Math.round(view.at);
     u.span.value = SPAN + view.gap;
     u.shade.value = view.shade;
-    u.travel.value = view.explosion;
-    u.lift.value.set(view.lifts);
+    u.amount.value = view.explosion;
+    u.chosen.value = view.selected;
+    u.highlighted.value = view.highlight;
   }
   return { mesh, update, dispose() { geo.dispose(); material.dispose(); mesh.dispose(); } };
 }

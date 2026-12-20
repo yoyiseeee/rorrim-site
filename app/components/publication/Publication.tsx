@@ -78,8 +78,8 @@ export default function Publication({ journey }: { journey: Journey }) {
       </label>
       <div className={styles.rail}>
         <input aria-label="书脊额外间距，毫米" id="separation" ref={axis} type="range" min={0} max={BOOK.maxGap}
-          step={0.5} defaultValue={0} aria-valuetext="0 mm" />
-        <output htmlFor="separation">0 mm</output>
+          step={0.5} defaultValue={3} aria-valuetext="3 mm" />
+        <output htmlFor="separation">3 mm</output>
       </div>
       <div className={styles.rail}>
         <input aria-label="翻阅进度" id="progress" type="range" min={0} max={TURNS} step={1} defaultValue={0} />
