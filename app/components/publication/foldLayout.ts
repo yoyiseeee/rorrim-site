@@ -111,8 +111,8 @@ function projectSlot(field: FoldField, slot:number) {
   return Math.max(grid.pitch,region.right - region.left + grid.gap);
 }
 
-// Both rows have the same silhouette. Project once, then translate the
-// folds vertically. The two rows still have their own folios and hit IDs.
+// Reflect the entire second row after packing. Folios, nesting order and
+// shared wave timing stay in binding order even as the hinges run right to left.
 export function projectFolds(field: FoldField) {
   const { grid:g, wings, regions, widths } = field;
   let extra = 0;
@@ -131,10 +131,12 @@ export function projectFolds(field: FoldField) {
     const y = g.height*.472 - g.row*.5 - scale*(r.bottom + r.top)*.5;
     for(let i=q*S*2;i<(q+1)*S*2;i++) {
       const p = wings[i], mirror = wings[i+WINGS_PER_ROW];
-      mirror.x = p.x = x + p.x*scale;
+      p.x = x + p.x*scale;
       p.y = y + p.y*scale;
+      p.dx *= scale;
+      mirror.x = g.width-p.x;
       mirror.y = p.y+g.row;
-      mirror.dx = p.dx *= scale;
+      mirror.dx = -p.dx;
       mirror.dy = p.dy *= scale;
       mirror.height = p.height *= scale;
     }
@@ -142,9 +144,11 @@ export function projectFolds(field: FoldField) {
     r.bottom = y + r.bottom*scale;
     below.top = r.top+g.row;
     below.bottom = r.bottom+g.row;
-    below.left = r.left = cursor;
+    r.left = cursor;
     cursor += width;
-    below.right = r.right = cursor;
+    r.right = cursor;
+    below.left = g.width-r.right;
+    below.right = g.width-r.left;
   }
 }
 
@@ -164,8 +168,13 @@ export function pickWing(x: number,y: number,field: FoldField) {
 export function foldArea(x:number,y:number,field: FoldField,slot:number) {
   if (slot<0) return 'outside';
   const q = slot%N, upper = field.regions[q], lower = field.regions[q+N];
-  if (x<upper.left || x>upper.right || y<upper.top-9 || y>lower.bottom+9) return 'outside';
-  return y>upper.bottom+9 && y<lower.top-9 ? 'between' : 'row';
+  if (y<upper.top-9 || y>lower.bottom+9) return 'outside';
+  if (y>upper.bottom+9 && y<lower.top-9) {
+    // The paired signatures can now be at opposite ends of the screen.
+    return x>=Math.min(upper.left,lower.left) && x<=Math.max(upper.right,lower.right) ? 'between' : 'outside';
+  }
+  const row = y<=upper.bottom+9 ? upper : lower;
+  return x>=row.left && x<=row.right ? 'row' : 'outside';
 }
 
 export function isUnfolded(field:FoldField, slot:number) {

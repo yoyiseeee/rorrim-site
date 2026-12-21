@@ -77,11 +77,18 @@ test('reading uses the whole paper height, centres narrow covers and stops at bo
   }
 });
 
-test('both rows run down and to the right, with outer folds enclosing inner ones',()=>{
+test('the mirror row starts on the right and opens to the left, preserving nesting',()=>{
   const field = createFoldField(1920,1080);
   assert.equal(new Set(DRAW_ORDER).size,TURNS);
+  const n=BOOK.signatures;
+  for (let q=1;q<n;q++) {
+    assert.ok(field.regions[q-1].right<=field.regions[q].left);
+    assert.ok(field.regions[n+q].right<=field.regions[n+q-1].left);
+  }
   for (const [i,part] of PARTS.entries()) {
     const p = field.wings[i];
+    const direction = part.side==='L' ? 1 : -1;
+    assert.ok(direction*p.dx>0);
     assert.equal(DRAW_ORDER[RANK[i]],i);
     assert.equal(part.front,!part.page.spineAtLeft);
     assert.equal(field.wings[i^1].x,p.x);
@@ -89,7 +96,7 @@ test('both rows run down and to the right, with outer folds enclosing inner ones
     if (part.front) continue;
     assert.ok(RANK[i]<RANK[i+1]);
     if (part.sheet<BOOK.sheetCount-1) {
-      assert.ok(field.wings[i+2].x>p.x && field.wings[i+2].y>p.y);
+      assert.ok(direction*(field.wings[i+2].x-p.x)>0 && field.wings[i+2].y>p.y);
       assert.ok(RANK[i]<RANK[i+2] && RANK[i+3]<RANK[i+1]);
     }
   }
@@ -102,7 +109,9 @@ test('both rows run down and to the right, with outer folds enclosing inner ones
       if(t>=0 && t<=1 && Math.abs(y-p.y-p.dy*t)<=p.height/2) hits.push(i);
     }
     const firstFront = hits.find(i=>PARTS[i].front);
-    assert.equal(pickWing(x,y,field),firstFront??hits.at(-1)??-1);
+    const top=firstFront??hits.at(-1)??-1;
+    assert.equal(pickWing(x,y,field),top);
+    assert.equal(pickWing(field.grid.width-x,y+field.grid.row,field),top<0 ? -1 : top+PARTS.length/2);
   }
 });
 
@@ -120,7 +129,8 @@ test('a staggered wave keeps both rows on-screen, then recovers the exact restin
           assert.ok(r.left>=0 && r.right<=w && r.top>=0 && r.bottom<=h);
           assert.ok(Math.min(p.x,p.x+p.dx)>=r.left && Math.max(p.x,p.x+p.dx)<=r.right);
           if (PARTS[i].sheet>0) {
-            assert.ok(p.x>field.wings[i-2].x && p.y>field.wings[i-2].y);
+            const direction=PARTS[i].side==='L' ? 1 : -1;
+            assert.ok(direction*(p.x-field.wings[i-2].x)>0 && p.y>field.wings[i-2].y);
           }
         }
       }
@@ -152,19 +162,25 @@ test('the two rows move together from either side and crossing does not restart 
         const j=i+PARTS.length/2;
         const a=field.wings[i], b=field.wings[j];
         assert.equal(PARTS[i].width,PARTS[j].width);
-        assert.deepEqual(b,{...a,y:a.y+field.grid.row});
+        assert.deepEqual(b,{...a,x:field.grid.width-a.x,dx:-a.dx,y:a.y+field.grid.row});
       }
     }
     assert.ok(isUnfolded(field,q) && isUnfolded(field,q+n));
     assert.equal(advanceFolds(field,q+n,16,false),false);
     const upper=field.regions[q], lower=field.regions[q+n];
-    const x=(upper.left+upper.right)/2, y=(upper.bottom+lower.top)/2;
-    assert.equal(pickWing(x,y,field),-1);
+    const x=(upper.left+upper.right)/2, mirroredX=field.grid.width-x, y=(upper.bottom+lower.top)/2;
+    assert.equal(lower.left,field.grid.width-upper.right);
+    assert.equal(lower.right,field.grid.width-upper.left);
     for (const from of [q,q+n]) {
-      assert.equal(foldArea(x,y,field,from),'between');
-      assert.equal(foldArea(x,lower.top,field,from),'row');
+      for (const across of [upper.left,upper.right,field.grid.width/2,lower.left,lower.right]) {
+        assert.equal(foldArea(across,y,field,from),'between');
+        assert.equal(pickWing(across,y,field),-1);
+      }
+      assert.equal(foldArea(mirroredX,lower.top,field,from),'row');
       assert.equal(foldArea(x,upper.bottom,field,from),'row');
-      assert.equal(foldArea(upper.left-1,y,field,from),'outside');
+      assert.equal(foldArea(upper.left-1,upper.bottom,field,from),'outside');
+      assert.equal(foldArea(lower.right+1,lower.top,field,from),'outside');
+      assert.equal(foldArea(Math.min(upper.left,lower.left)-1,y,field,from),'outside');
     }
   }
 });
@@ -206,7 +222,7 @@ test('the projected hit and physical landing agree on both wings of all 192 fold
     if (!part.front && part.sheet<BOOK.sheetCount-1) {
       const next=field.wings[i+3];
       const a=p.x+p.dx,b=next.x+next.dx;
-      assert.ok(b-a>10);
+      assert.ok((part.side==='L' ? b-a : a-b)>10);
       assert.equal(pickWing((a+b)/2,p.y,field),-1);
       assert.equal(foldArea((a+b)/2,p.y,field,part.slot),'row');
     }
