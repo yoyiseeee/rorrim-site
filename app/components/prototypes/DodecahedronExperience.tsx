@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import type { Journey } from '../publication/journey';
+import { lastEdition, type Journey } from '../publication/journey';
+import { specimen } from '../publication/specimen';
 import FirstPersonScene from './FirstPersonScene';
 import IntroScene from './IntroScene';
 import { getDodecahedronMapCell, parseRabbitHoleAddress } from './dodecahedronMapModel';
@@ -34,6 +35,7 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
   const [starting, setStarting] = useState(false);
   const [playing, setPlaying] = useState(skipIntro);
   const [finished, finish] = useState<Journey | null>(null);
+  const [preview, setPreview] = useState<Journey | null>(null);
   const enterPlay = useCallback(() => setPlaying(true), []);
   const lastMouse = useRef<PentagonPoint | null>(null);
   const [initialCell] = useState(() => (skipIntro && parseRabbitHoleAddress(new URLSearchParams(window.location.search).get('hole'))) ||
@@ -55,22 +57,35 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
     return () => style.remove();
   }, [skipIntro]);
 
-  useEffect(() => {
-    if (skipIntro || starting) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.repeat || event.defaultPrevented) return;
-      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || finished) return;
+    if (event.target instanceof HTMLElement && (event.target.isContentEditable ||
+        event.target.closest('input:not([type="range"]):not([type="checkbox"]), textarea, select'))) return;
+    if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      // Temporary access never completes or replaces an unfinished journey.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) setPreview(preview ? null : lastEdition() ?? specimen());
+      return;
+    }
+    if (!preview && !starting && event.code === 'Space' && !event.repeat) {
       event.preventDefault();
       setStarting(true);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [skipIntro, starting]);
+    }
+  });
+
+  useEffect(() => {
+    if (skipIntro || finished) return;
+    const onKeyDown = (event: KeyboardEvent) => handleShortcut(event);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [skipIntro, finished]);
 
   if (finished) return <Publication journey={finished} />;
 
-  return (
+  return <>
     <main className={`${styles.viewport} ${styles.d12World}`} style={createMapStyle(settings)}
+      hidden={!!preview} inert={!!preview}
       onPointerMoveCapture={playing ? undefined : event => {
         if (event.pointerType === 'mouse') lastMouse.current = { x: event.clientX, y: event.clientY };
       }}
@@ -90,6 +105,7 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
       {playing && (
         <FirstPersonScene
           onFinish={skipIntro ? undefined : finish}
+          paused={!!preview}
           lastMouse={lastMouse}
           viewport={viewport}
           initialCell={initialCell}
@@ -100,5 +116,6 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
         />
       )}
     </main>
-  );
+    {preview && <Publication journey={preview} />}
+  </>;
 }

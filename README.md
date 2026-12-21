@@ -6,8 +6,9 @@ Live site: <https://yoyiseeee.github.io/rorrim-site/>
 
 ## Active homepage
 
-The only active homepage is `app/components/prototypes/InfiniteNodeMapPrototype.tsx`, mounted by `app/page.tsx`.
-The earlier `HomeLanding.tsx` prototype has been removed from the active repository so it cannot be mistaken for the production homepage.
+`app/page.tsx` mounts `DodecahedronExperience`. Press Space to enter the map. The twelfth settled roll completes a journey through all five chapters and opens the [two-volume publication](docs/publication.md).
+
+Press Esc on the intro or map to preview the last completed edition, or a sample if none is available. Press Esc again to resume. The [standalone book](https://yoyiseeee.github.io/rorrim-site/prototypes/book/) also opens directly.
 
 ## Local development
 

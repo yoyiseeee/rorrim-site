@@ -20,8 +20,9 @@ import styles from './FirstPersonScene.module.css';
 const D12Throw = dynamic(() => import('./D12Throw'), { ssr: false });
 type Viewport = { width: number; height: number };
 
-export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, initialCell, standalone, dotDiameter, modelScale, onFinish }: {
+export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, initialCell, standalone, dotDiameter, modelScale, onFinish, paused }: {
   onFinish?: (edition: Journey) => void;
+  paused: boolean;
   lastMouse: RefObject<PentagonPoint | null>;
   titleOpacity: number;
   viewport: Viewport;
@@ -54,7 +55,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
     camera.set(view);
   }, [camera, height, navigation, width]);
 
-  const { field, phase } = useMapPerspective(viewport, !flying && !moving, paint);
+  const { field, phase } = useMapPerspective(viewport, !paused && !flying && !moving, paint);
   const looking = phase !== 'flat';
   const chapterLabel = d12ChapterNumberAssets[current.chapter].label;
 
@@ -115,7 +116,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
 
   useEffect(() => {
     const root = game.current;
-    if (!root) return;
+    if (!root || paused) return;
     const fit = Math.max(0.001, getIntroViewportScale(viewport));
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey || event.defaultPrevented) return;
@@ -145,7 +146,7 @@ export default function FirstPersonScene({ lastMouse, titleOpacity, viewport, in
       root.removeEventListener('wheel', wheel);
       window.removeEventListener('keydown', key);
     };
-  }, [height, looking, navigation, startMotion, viewport, width]);
+  }, [height, looking, navigation, paused, startMotion, viewport, width]);
 
   function startThrow() {
     if (rolling.current || looking || frame.current) return null;
