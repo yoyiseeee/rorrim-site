@@ -5,7 +5,7 @@ import { advanceFolds, advanceInk, arrayLayout, createFoldField, foldArea, isUnf
 import { flatRenderer } from './flatRenderer';
 import { FACE } from './paperTexture';
 import { boundFrame, clamp, createTransport, createViews, ease, focusScale, followLeaf, modelScale,
-  IDLE_MS, SPIN_ZOOM, REST_ZOOM, type Mode } from './readingMotion';
+  IDLE_MS, SPIN_ZOOM, STATIC_ZOOM, REST_ZOOM, type Mode } from './readingMotion';
 import type { Journey } from './journey';
 import type { Proof } from './composition';
 
@@ -41,6 +41,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   root.dataset.renderer = context ? '3d' : 'flat';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const query = new URLSearchParams(location.search);
+  const startExploded = location.pathname.endsWith('/prototypes/book/') && query.get('view') === 'exploded';
   const mm100 = Number(query.get('mm100'));
   const actual = mm100 > 50 && mm100 < 2500 ? mm100 / 100 : 96 / 25.4;
   const progress = root.querySelector<HTMLInputElement>('#progress')!;
@@ -53,16 +54,16 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   const pages = createTransport(), modes = createViews();
   const displayPage = pairReadout(root,reduced);
   const controls = root.querySelector<HTMLElement>('[data-controls]')!;
+  let auto = !!context && !reduced && !startExploded, elapsed = 0;
+  let zoom: number = auto ? SPIN_ZOOM : STATIC_ZOOM, modelZoom = zoom, fullSize = false;
   const view: View = {
     attitude: new Quaternion(), at: 0, band: 1, gap: 0, focus: 0, explosion: 0,
-    panX: 0, panY: 0, scale: 1, zoom: SPIN_ZOOM, shade: 1, selected: -1, folds:createFoldField(innerWidth,innerHeight),
+    panX: 0, panY: 0, scale: 1, zoom, shade: 1, selected: -1, folds:createFoldField(innerWidth,innerHeight),
     width: innerWidth, height: innerHeight, grid: false, proof: 'white',
   };
   const pose = new Quaternion(), spin = new Quaternion(), direction = new Vector3();
   const orbitStart = new Quaternion();
   const phase = Math.random() < .5 ? -1 : 1;
-  let auto = !!context && !reduced, elapsed = 0;
-  let zoom: number = SPIN_ZOOM, modelZoom: number = zoom, fullSize = false;
   let idleTimer = 0, modelShadow = true, picked = -1;
   let shiftX = 0, shiftY = 0, panX = 0, panY = 0;
   let focusX = 0, destinationX = 0, opening = true, reverse = false;
@@ -466,7 +467,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   window.addEventListener('resize', resize, options);
   canvas.addEventListener('webglcontextrestored', animate, options);
   distance();
-  if (location.pathname.endsWith('/prototypes/book/') && query.get('view') === 'exploded') {
+  if (startExploded) {
     faceFront();
     changeMode('exploded');
     modes.advance(0,true,true);

@@ -13,7 +13,7 @@ export type Mode = 'model' | 'focus' | 'exploded';
 
 export const FOCUS_MS = 540, EXPLODE_MS = 690, EXTRACT_MS = 740;
 export const IDLE_MS = 20_000;
-export const SPIN_ZOOM = 1.5, REST_ZOOM = .8;
+export const SPIN_ZOOM = 2.25, STATIC_ZOOM = 1.5, REST_ZOOM = .8;
 
 export function createViews() {
   let mode: Mode = 'model';
