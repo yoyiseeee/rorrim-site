@@ -72,6 +72,11 @@ export default function Publication({ journey }: { journey: Journey }) {
     style={{ '--title-opacity': opacity } as React.CSSProperties}>
     <Backdrop {...viewport} />
     <canvas ref={book} data-book className={styles.book} aria-label="Interleaved volumes L and R" />
+    <output className={styles.pair} data-page-pair aria-live="polite" aria-atomic="true">
+      <span>original <b data-original /></span>
+      <i aria-hidden="true" />
+      <span>mirror <b data-mirror /></span>
+    </output>
     <div className={styles.controls} data-controls>
       <label className={styles.switch} title="书页阴影">
         <input aria-label="书页阴影" id="shadows" type="checkbox" defaultChecked />

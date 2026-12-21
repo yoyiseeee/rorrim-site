@@ -1,5 +1,6 @@
 import { BOOK, SPAN, exposed, folio, position } from './binding';
-import { PARTS, arrayLayout, wingPose } from './explosion';
+import { PARTS, DRAW_ORDER } from './foldLayout';
+import { ease } from './readingMotion';
 import type { View } from './bookRenderer';
 import type { Journey } from './journey';
 import { pageTexture } from './paperTexture';
@@ -11,9 +12,9 @@ export function flatRenderer(canvas: HTMLCanvasElement, run: Journey) {
   const cache = new Map<string, HTMLCanvasElement>();
   function unfold(view: View) {
     const { width, height, scale, explosion: t, gap } = view;
-    const grid = arrayLayout(width,height);
-    for (const part of PARTS) {
-      const p = wingPose(part,grid,view.lifts[part.index]);
+    for (const i of DRAW_ORDER) {
+      const part = PARTS[i];
+      const p = view.folds.wings[i];
       const turned = part.leaf*2 + Number(part.side === 'R') < view.at;
       const { start } = position(part.side,part.leaf,turned,gap);
       const x = (start*scale + width/2 + view.panX)*(1-t) + t*Math.min(p.x,p.x+p.dx);
@@ -21,9 +22,9 @@ export function flatRenderer(canvas: HTMLCanvasElement, run: Journey) {
       const w = part.width*scale*(1-t) + t*Math.abs(p.dx);
       const h = BOOK.height*scale*(1-t) + t*p.height;
       const dy = Math.sign(p.dx)*t*p.dy;
-      ctx.fillStyle = part.mate ? '#fafafa' : '#ededed';
-      ctx.strokeStyle = 'rgba(0,0,0,.48)';
-      ctx.lineWidth = .85;
+      ctx.fillStyle = '#fff';
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x,y-h/2);
       ctx.lineTo(x+w,y-h/2+dy);
@@ -31,6 +32,14 @@ export function flatRenderer(canvas: HTMLCanvasElement, run: Journey) {
       ctx.lineTo(x,y+h/2);
       ctx.closePath();
       ctx.fill();
+      const amount = ease(view.folds.ink[i]);
+      if (amount>0) {
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = '#000';
+        ctx.fillRect(x+(p.dx<0 ? w*(1-amount) : 0),0,w*amount,height);
+        ctx.restore();
+      }
       ctx.stroke();
     }
   }

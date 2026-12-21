@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BOOK, LEAVES, PER_SIGNATURE, SPAN, TURNS, exposed, folio, position } from '../app/components/publication/binding';
-import { arrayLayout, pickWing, PARTS, SHEETS, wave, wingPose, wingCenter } from '../app/components/publication/explosion';
+import { advanceFolds, advanceInk, createFoldField, DRAW_ORDER, pickWing, PARTS, RANK, WAVE, wave, wingCenter, withinSlot } from '../app/components/publication/foldLayout';
 import { boundFrame, createTransport, createViews, followLeaf, modelScale, focusScale, readingFrame, SIGNATURE_STARTS } from '../app/components/publication/readingMotion';
 import { sectionCuts, STATIONS } from '../app/components/publication/bindingMesh';
 import { stacks } from '../app/components/publication/paper';
@@ -77,19 +77,86 @@ test('reading uses the whole paper height, centres narrow covers and stops at bo
   }
 });
 
-test('the projected hit and physical landing agree on both wings of all 192 folded sheets', () => {
-  const lifts = new Float32Array(SHEETS);
-  const pages = createTransport();
-  const grid = arrayLayout(1920,1080);
-  assert.equal(PARTS.length,TURNS);
-  assert.equal(pickWing(0,0,grid,lifts),-1);
+test('both rows run down and to the right, with outer folds enclosing inner ones',()=>{
+  const field = createFoldField(1920,1080);
+  assert.equal(new Set(DRAW_ORDER).size,TURNS);
   for (const [i,part] of PARTS.entries()) {
-    const p=wingPose(part,grid,0);
-    const x=p.x+p.dx*.07, y=p.y+p.dy*.07+(part.mate?0:-p.height*.493);
-    assert.equal(pickWing(x,y,grid,lifts),i);
-    assert.equal(wave(part.index,i),1);
-    assert.ok(wave(part.index+1,i)<1);
-    assert.equal(wave((part.index+96)%192,i),0);
+    const p = field.wings[i];
+    assert.equal(DRAW_ORDER[RANK[i]],i);
+    assert.equal(part.front,!part.page.spineAtLeft);
+    assert.equal(field.wings[i^1].x,p.x);
+    assert.equal(field.wings[i^1].y,p.y);
+    if (part.front) continue;
+    assert.ok(RANK[i]<RANK[i+1]);
+    if (part.sheet<BOOK.sheetCount-1) {
+      assert.ok(field.wings[i+2].x>p.x && field.wings[i+2].y>p.y);
+      assert.ok(RANK[i]<RANK[i+2] && RANK[i+3]<RANK[i+1]);
+    }
+  }
+  // Probe actual overlap pixels, not just the ranking table.
+  for (let x=60; x<190;x+=2) for (let y=275;y<395;y+=2) {
+    const hits = [];
+    for (let i=0;i<16;i++) {
+      const p=field.wings[i];
+      const t=(x-p.x)/p.dx;
+      if(t>=0 && t<=1 && Math.abs(y-p.y-p.dy*t)<=p.height/2) hits.push(i);
+    }
+    const firstFront = hits.find(i=>PARTS[i].front);
+    assert.equal(pickWing(x,y,field),firstFront??hits.at(-1)??-1);
+  }
+});
+
+test('a staggered wave keeps both rows on-screen, then recovers the exact resting pose',()=>{
+  assert.ok(wave(0,.27)>wave(1,.27));
+  assert.equal(wave(7,.27),0);
+  for (const [w,h] of [[1920,1080],[1664,934],[1440,900],[390,844]]) {
+    const field=createFoldField(w,h);
+    const initial=structuredClone(field.wings);
+    for (const slot of [0,5,11,23,12,15]) {
+      for (let f=0;f<10;f++) {
+        advanceFolds(field,slot,WAVE.open/25,false);
+        for(const [i,p] of field.wings.entries()) {
+          const r = field.regions[PARTS[i].slot];
+          assert.ok(r.left>=0 && r.right<=w && r.top>=0 && r.bottom<=h);
+          assert.ok(Math.min(p.x,p.x+p.dx)>=r.left && Math.max(p.x,p.x+p.dx)<=r.right);
+          if (PARTS[i].sheet>0) {
+            assert.ok(p.x>field.wings[i-2].x && p.y>field.wings[i-2].y);
+          }
+        }
+      }
+    }
+    for (let f=0;f<40;f++) advanceFolds(field,-1,16,false);
+    assert.deepEqual(field.wings,initial);
+    assert.equal(advanceFolds(field,-1,16,false),false);
+    advanceInk(field,2,70,false);
+    assert.ok(field.ink[2]>0 && field.ink[2]<1);
+    advanceInk(field,3,200,false);
+    assert.equal(field.ink[2],0);
+    assert.equal(field.ink[3],1);
+    advanceInk(field,-1,0,true);
+    assert.ok(field.ink.every(x=>!x));
+  }
+});
+
+test('the projected hit and physical landing agree on both wings of all 192 folded sheets', () => {
+  const pages = createTransport();
+  const field = createFoldField(1920,1080);
+  assert.equal(PARTS.length,TURNS);
+  assert.equal(pickWing(0,0,field),-1);
+  for (const [i,part] of PARTS.entries()) {
+    advanceFolds(field,part.slot,0,true);
+    const p=field.wings[i];
+    assert.ok(Math.abs(p.dx)>30);
+    for (const u of [.05,.5,.95]) for (const v of [-.45,0,.45]) {
+      assert.equal(pickWing(p.x+p.dx*u,p.y+p.dy*u+p.height*v,field),i);
+    }
+    if (!part.front && part.sheet<BOOK.sheetCount-1) {
+      const next=field.wings[i+3];
+      const a=p.x+p.dx,b=next.x+next.dx;
+      assert.ok(b-a>10);
+      assert.equal(pickWing((a+b)/2,p.y,field),-1);
+      assert.ok(withinSlot((a+b)/2,p.y,field,part.slot));
+    }
     assert.equal(PARTS[i^1].width+part.width,SPAN);
     assert.equal(PARTS[i^1].index,part.index);
     assert.equal(PARTS[i^1].leaf+part.leaf-SIGNATURE_STARTS[part.slot%BOOK.signatures],PER_SIGNATURE/2-1);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BOOK, LEAVES, folio, position, type Folio } from './binding';
-import { createExplosion, PARTS } from './explosion';
+import { createExplosion } from './explosion';
+import { PARTS, type FoldField } from './foldLayout';
 import { ease } from './readingMotion';
 import type { Journey } from './journey';
 import { bend, COLUMNS, ROWS, stacks, hingeRise } from './paper';
@@ -10,7 +11,7 @@ import { createBinding } from './bindingMesh';
 
 export type View = PaperStyle & {
   width: number; height: number; at: number; band: number; gap: number;
-  attitude: THREE.Quaternion; focus: number; explosion: number; lifts: Float32Array; selected: number; highlight: number;
+  attitude: THREE.Quaternion; focus: number; explosion: number; folds: FoldField; selected: number;
   scale: number; panX: number; panY: number; shade: number; zoom: number;
 };
 
@@ -96,7 +97,7 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     model.visible = !exploded.mesh.visible || (picking && view.explosion <= .66);
     if (exploded.mesh.visible) {
       const atlas = textures.atlas(view);
-      exploded.update(view, atlas, picking ? textures.get(PARTS[view.selected].page,view) : atlas);
+      exploded.update(view, atlas, picking ? textures.get(PARTS[view.selected].page,view) : atlas, renderer.getPixelRatio());
     }
     if (!model.visible) {
       renderer.render(scene, camera);
