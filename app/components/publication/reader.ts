@@ -1,7 +1,7 @@
 import { Quaternion, Vector3 } from 'three';
 import { BOOK, PAGES, PER_SIGNATURE, TURNS, exposed, pad } from './binding';
 import { createBookRenderer, type View } from './bookRenderer';
-import { advanceFolds, advanceInk, arrayLayout, createFoldField, PARTS, pickWing, wingCenter, withinSlot } from './foldLayout';
+import { advanceFolds, advanceInk, arrayLayout, createFoldField, foldArea, isUnfolded, PARTS, pickWing, wingCenter } from './foldLayout';
 import { flatRenderer } from './flatRenderer';
 import { FACE } from './paperTexture';
 import { boundFrame, clamp, createTransport, createViews, ease, focusScale, followLeaf, modelScale,
@@ -11,6 +11,7 @@ import type { Proof } from './composition';
 
 const AUTO_SPEED = 2 * Math.PI / 32;
 const WHEEL_GAIN = 0.0015;
+const ROW_CROSSING_MS = 140;
 const identity = new Quaternion();
 const controlled = (e: Event) => e.target instanceof Element && e.target.closest('[data-controls]');
 
@@ -67,7 +68,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   let focusX = 0, destinationX = 0, opening = true, reverse = false;
   let followFrom = 0, followStart = 0;
   let hover = -1, scrubbing = false;
-  let activeSlot = -1, hoverX = -1, hoverY = -1;
+  let activeSlot = -1, hoverX = -1, hoverY = -1, crossingTimer = 0;
   let drag: { id: number; x: number; y: number; pan: boolean; moved: boolean; slot: number } | undefined;
   let raf = 0, last = 0;
   const animate = () => { if (!raf) raf = requestAnimationFrame(tick); };
@@ -129,6 +130,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     animate();
   }
   function leaveFolds() {
+    window.clearTimeout(crossingTimer);
     if (activeSlot<0 && hover<0) return;
     activeSlot = hoverX = hoverY = -1;
     delete root.dataset.signature;
@@ -197,7 +199,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
       const changed = advanceFolds(view.folds,activeSlot,dt,reduced || view.explosion===0);
       // Let the fold settle before updating the readout. Otherwise a
       // stationary cursor can appear to choose a dozen passing pages.
-      if (changed && view.folds.opening[activeSlot]===1 && !drag) {
+      if (changed && isUnfolded(view.folds,activeSlot) && !drag) {
         const hit = pickWing(hoverX,hoverY,view.folds);
         point(hit>=0 && PARTS[hit].slot===activeSlot ? hit : -1);
       }
@@ -332,6 +334,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
 
   function pick(e: PointerEvent, pressed = false) {
     if (modes.mode !== 'exploded' || modes.active || controlled(e)) return -1;
+    window.clearTimeout(crossingTimer);
     hoverX = e.clientX;
     hoverY = e.clientY;
     const hit = pickWing(hoverX,hoverY,view.folds);
@@ -341,8 +344,13 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
         root.dataset.signature = PARTS[hit].side+pad(PARTS[hit].page.signature);
         animate();
       }
-      if (!pressed && view.folds.opening[activeSlot]<1) return -1;
-    } else if (!withinSlot(hoverX,hoverY,view.folds,activeSlot)) leaveFolds();
+      if (!pressed && !isUnfolded(view.folds,activeSlot)) return -1;
+    } else {
+      const area = foldArea(hoverX,hoverY,view.folds,activeSlot);
+      if (area==='outside') leaveFolds();
+      // Keep both rows in place while the pointer traverses the white gap.
+      if (area==='between') crossingTimer = window.setTimeout(leaveFolds,ROW_CROSSING_MS);
+    }
     return hit;
   }
   function press(e: PointerEvent) {
@@ -471,6 +479,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     if (webgl) warm = window.setTimeout(() => webgl.prepare(view), 120);
   });
   return () => {
+    window.clearTimeout(crossingTimer);
     window.clearTimeout(warm);
     window.clearTimeout(idleTimer);
     cancelAnimationFrame(raf);

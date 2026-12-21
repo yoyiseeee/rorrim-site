@@ -2,11 +2,11 @@ import { BOOK, PER_SIGNATURE, SIDES, SPAN, TURNS, folio, position } from './bind
 import { clamp, ease } from './readingMotion';
 
 const N = BOOK.signatures, S = BOOK.sheetCount;
+const WINGS_PER_ROW = N*S*2;
 const SLOPE = .53, REAR = .62, FRONT = 1.27;
 const HINGE_STEP = 42, ROW_STEP = 17;
 const OPEN_ANGLE = .59;
 export const WAVE = { open: 640, close: 485, delay: .062, lift: 18, space: 15, width: .64 };
-export const SHEETS = N*S*2;
 
 // Each pair is an actual bifolium from the A side of the imposition.
 // Store pairs together for folding and selection. Drawing order is a
@@ -59,9 +59,9 @@ export function createFoldField(width:number,height:number) {
     grid: arrayLayout(width,height),
     regions: Array.from({length:2*N},()=>({left:0,right:0,top:0,bottom:0} as Region)),
     wings: Array.from({length:TURNS},()=>({x:0,y:0,dx:0,dy:0,height:0} as Wing)),
-    opening: new Float64Array(2*N), ink: new Float64Array(TURNS),
-    // Scratch space for packing the projected folds, shared by both rows.
-    widths: new Float64Array(2*N),
+    // Both volumes share the same opening progress for each signature.
+    opening: new Float64Array(N), widths: new Float64Array(N),
+    ink: new Float64Array(TURNS),
   };
   projectFolds(field);
   return field;
@@ -111,43 +111,40 @@ function projectSlot(field: FoldField, slot:number) {
   return Math.max(grid.pitch,region.right - region.left + grid.gap);
 }
 
-// Reserve room on the active row only. A quick sweep may leave several
-// signatures in flight. They share the same finite space until settled.
+// Both rows have the same silhouette. Project once, then translate the
+// folds vertically. The two rows still have their own folios and hit IDs.
 export function projectFolds(field: FoldField) {
   const { grid:g, wings, regions, widths } = field;
-  for (let row=0;row<2;row++) {
-    const base = row*N;
-    let extra = 0;
-    for (let q=base;q<base+N;q++) {
-      widths[q] = projectSlot(field,q);
-      extra += widths[q]-g.pitch;
+  let extra = 0;
+  for (let q=0;q<N;q++) {
+    widths[q] = projectSlot(field,q);
+    extra += widths[q]-g.pitch;
+  }
+  const reserve = Math.min(extra,g.pitch*N*.74);
+  const unit = g.pitch - reserve/N;
+  let cursor = (g.width - g.pitch*N)/2;
+  for (let q=0;q<N;q++) {
+    const r = regions[q], below = regions[q+N];
+    const width = unit + (widths[q]-g.pitch) * (extra>0 ? reserve/extra : 0);
+    const scale = Math.min(1, width / widths[q]);
+    const x = cursor + width*.5 - scale*(r.right + r.left)*.5;
+    const y = g.height*.472 - g.row*.5 - scale*(r.bottom + r.top)*.5;
+    for(let i=q*S*2;i<(q+1)*S*2;i++) {
+      const p = wings[i], mirror = wings[i+WINGS_PER_ROW];
+      mirror.x = p.x = x + p.x*scale;
+      p.y = y + p.y*scale;
+      mirror.y = p.y+g.row;
+      mirror.dx = p.dx *= scale;
+      mirror.dy = p.dy *= scale;
+      mirror.height = p.height *= scale;
     }
-    const reserve = Math.min(extra,g.pitch*N*.74);
-    const unit = g.pitch - reserve/N;
-    let cursor = (g.width - g.pitch*N)/2;
-    for (let q=base;q<base+N;q++) {
-      const r = regions[q];
-      const width = unit + (widths[q]-g.pitch) * (extra>0 ? reserve/extra : 0);
-      const scale = Math.min(1, width / widths[q]);
-      const cx = cursor+width*.5, cy = g.height*.472 + (row-.5)*g.row;
-      const x = cx - scale*(r.right + r.left)*.5;
-      const y = cy - scale*(r.bottom + r.top)*.5;
-      for(let i=q*S*2;i<(q+1)*S*2;i++) {
-        const p = wings[i];
-        p.x = x + p.x*scale;
-        p.y = y + p.y*scale;
-        p.dx *= scale;
-        p.dy *= scale;
-        p.height *= scale;
-      }
-      // Include narrow spaces between sheets in the hold area only. The
-      // actual click test below remains strictly inside a visible paper.
-      r.top = y + r.top*scale;
-      r.bottom = y + r.bottom*scale;
-      r.left = cursor;
-      cursor += width;
-      r.right = cursor;
-    }
+    r.top = y + r.top*scale;
+    r.bottom = y + r.bottom*scale;
+    below.top = r.top+g.row;
+    below.bottom = r.bottom+g.row;
+    below.left = r.left = cursor;
+    cursor += width;
+    below.right = r.right = cursor;
   }
 }
 
@@ -163,15 +160,23 @@ export function pickWing(x: number,y: number,field: FoldField) {
   return -1;
 }
 
-export function withinSlot(x:number,y:number,field: FoldField,slot:number) {
-  const r = field.regions[slot];
-  return !!r && x>=r.left && x<=r.right && y>=r.top-9 && y<=r.bottom+9;
+// The region keeps a pair open during a crossing. Only pickWing can select a page.
+export function foldArea(x:number,y:number,field: FoldField,slot:number) {
+  if (slot<0) return 'outside';
+  const q = slot%N, upper = field.regions[q], lower = field.regions[q+N];
+  if (x<upper.left || x>upper.right || y<upper.top-9 || y>lower.bottom+9) return 'outside';
+  return y>upper.bottom+9 && y<lower.top-9 ? 'between' : 'row';
+}
+
+export function isUnfolded(field:FoldField, slot:number) {
+  return slot>=0 && field.opening[slot%N]===1;
 }
 
 export function advanceFolds(field: FoldField, slot:number, dt:number, reduced:boolean) {
+  const signature = slot % N;
   let changed = false;
   for (let i=0;i<field.opening.length;i++) {
-    const target = Number(i===slot), current = field.opening[i];
+    const target = Number(i===signature), current = field.opening[i];
     if (target===current) continue;
     changed = true;
     const step = target ? dt/WAVE.open : -dt/WAVE.close;
@@ -182,9 +187,11 @@ export function advanceFolds(field: FoldField, slot:number, dt:number, reduced:b
 }
 
 export function advanceInk(field:FoldField, hover:number, dt:number, reduced:boolean) {
+  // A matching folio sits on the opposite wing of the mirrored sheet.
+  const page = PARTS[hover]?.page.page;
   let changed = false;
   for (let i=0;i<field.ink.length;i++) {
-    const target = Number(i===hover), current = field.ink[i];
+    const target = Number(PARTS[i].page.page===page), current = field.ink[i];
     if (target===current) continue;
     changed = true;
     field.ink[i] = reduced ? target : clamp(current + dt/(target ? 162 : -132));

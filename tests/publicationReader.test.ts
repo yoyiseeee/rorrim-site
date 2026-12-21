@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BOOK, LEAVES, PER_SIGNATURE, SPAN, TURNS, exposed, folio, position } from '../app/components/publication/binding';
-import { advanceFolds, advanceInk, createFoldField, DRAW_ORDER, pickWing, PARTS, RANK, WAVE, wave, wingCenter, withinSlot } from '../app/components/publication/foldLayout';
+import { advanceFolds, advanceInk, createFoldField, DRAW_ORDER, foldArea, isUnfolded, pickWing, PARTS, RANK, WAVE, wave, wingCenter } from '../app/components/publication/foldLayout';
 import { boundFrame, createTransport, createViews, followLeaf, modelScale, focusScale, readingFrame, SIGNATURE_STARTS } from '../app/components/publication/readingMotion';
 import { sectionCuts, STATIONS } from '../app/components/publication/bindingMesh';
 import { stacks } from '../app/components/publication/paper';
@@ -138,6 +138,59 @@ test('a staggered wave keeps both rows on-screen, then recovers the exact restin
   }
 });
 
+test('the two rows move together from either side and crossing does not restart the wave',()=>{
+  const field = createFoldField(1920,1080);
+  const n = BOOK.signatures;
+  for (const slot of [0,n+3,n-1,2*n-1,n]) {
+    const q=slot%n;
+    advanceFolds(field,-1,0,true);
+    for (let t=0;t<16;t++) {
+      advanceFolds(field,t<8 ? slot : (slot+n)%(2*n),WAVE.open/16,false);
+      assert.equal(field.opening[q],(t+1)/16);
+      assert.equal(field.opening.filter(Boolean).length,1);
+      for(let i=0;i<PARTS.length/2;i++) {
+        const j=i+PARTS.length/2;
+        const a=field.wings[i], b=field.wings[j];
+        assert.equal(PARTS[i].width,PARTS[j].width);
+        assert.deepEqual(b,{...a,y:a.y+field.grid.row});
+      }
+    }
+    assert.ok(isUnfolded(field,q) && isUnfolded(field,q+n));
+    assert.equal(advanceFolds(field,q+n,16,false),false);
+    const upper=field.regions[q], lower=field.regions[q+n];
+    const x=(upper.left+upper.right)/2, y=(upper.bottom+lower.top)/2;
+    assert.equal(pickWing(x,y,field),-1);
+    for (const from of [q,q+n]) {
+      assert.equal(foldArea(x,y,field,from),'between');
+      assert.equal(foldArea(x,lower.top,field,from),'row');
+      assert.equal(foldArea(x,upper.bottom,field,from),'row');
+      assert.equal(foldArea(upper.left-1,y,field,from),'outside');
+    }
+  }
+});
+
+test('only the same numbered wings fill together, even when their widths differ',()=>{
+  const field = createFoldField(1920,1080);
+  for (const [i,part] of PARTS.entries()) {
+    const other=PARTS.findIndex(p=>p.side!==part.side && p.page.page===part.page.page);
+    assert.ok(other>=0);
+    assert.equal(PARTS[other].sheet,part.sheet);
+    assert.notEqual(PARTS[other].front,part.front);
+    assert.notEqual(PARTS[other].width,part.width);
+    advanceInk(field,i,72,false);
+    assert.ok(field.ink[i]>0 && field.ink[i]<1);
+    assert.equal(field.ink[i],field.ink[other]);
+    advanceInk(field,other,0,true);
+    assert.equal(field.ink[i],1);
+    assert.equal(field.ink[other],1);
+    assert.equal(field.ink.filter(Boolean).length,2);
+    advanceInk(field,-1,66,false);
+    assert.equal(field.ink[i],field.ink[other]);
+    advanceInk(field,-1,0,true);
+    assert.ok(field.ink.every(v=>!v));
+  }
+});
+
 test('the projected hit and physical landing agree on both wings of all 192 folded sheets', () => {
   const pages = createTransport();
   const field = createFoldField(1920,1080);
@@ -155,7 +208,7 @@ test('the projected hit and physical landing agree on both wings of all 192 fold
       const a=p.x+p.dx,b=next.x+next.dx;
       assert.ok(b-a>10);
       assert.equal(pickWing((a+b)/2,p.y,field),-1);
-      assert.ok(withinSlot((a+b)/2,p.y,field,part.slot));
+      assert.equal(foldArea((a+b)/2,p.y,field,part.slot),'row');
     }
     assert.equal(PARTS[i^1].width+part.width,SPAN);
     assert.equal(PARTS[i^1].index,part.index);
