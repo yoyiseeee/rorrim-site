@@ -751,12 +751,14 @@ export const IntroArtworkUnit = memo(function IntroArtworkUnit({
         </>
       )}
 
-      {showChapters && INTRO_TITLES.map(({ edge, center, width, height }, order) => {
+      {showChapters && INTRO_TITLES.map(({ edge, center, width, height, paintSize }, order) => {
+        // The fixed difference layer must cover the entire rotation and letter
+        // travel. Only the artwork and its hotspot use the unrotated dimensions.
         return (
           <motion.div
             key={edge.chapter.id}
             className={styles.introChapterMotion}
-            style={{ left: center.x, top: center.y, width, height }}
+            style={{ left: center.x, top: center.y, width: paintSize, height: paintSize }}
             data-intro-chapter={edge.chapter.id}
             initial={entered ? false : 'hidden'}
             animate={leaving ? { opacity: 0, transition: { duration: TITLE_FADE } } : animation}
