@@ -1,0 +1,7 @@
+1:"$Sreact.fragment"
+2:I[68040,["/rorrim-site/_next/static/chunks/68bab533771be957.js"],"default"]
+3:I[97367,["/rorrim-site/_next/static/chunks/ff1a16fafef87110.js","/rorrim-site/_next/static/chunks/d2be314c3ece3fbe.js"],"OutletBoundary"]
+4:"$Sreact.suspense"
+:HL["/rorrim-site/_next/static/chunks/1e1767494a143891.css","style"]
+0:{"buildId":"XPgAJcWSqjxlINzaVBkFr","rsc":["$","$1","c",{"children":[["$","$L2",null,{}],[["$","link","0",{"rel":"stylesheet","href":"/rorrim-site/_next/static/chunks/1e1767494a143891.css","precedence":"next"}],["$","script","script-0",{"src":"/rorrim-site/_next/static/chunks/68bab533771be957.js","async":true}]],["$","$L3",null,{"children":["$","$4",null,{"name":"Next.MetadataOutlet","children":"$@5"}]}]]}],"loading":null,"isPartial":false}
+5:null

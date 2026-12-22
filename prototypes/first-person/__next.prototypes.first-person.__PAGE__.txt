@@ -1,0 +1,7 @@
+1:"$Sreact.fragment"
+2:I[35169,["/rorrim-site/_next/static/chunks/6873fe47e941cdb9.js","/rorrim-site/_next/static/chunks/b90b5d97eeee8f64.js","/rorrim-site/_next/static/chunks/0f1454b1b342caf9.js"],"default"]
+3:I[97367,["/rorrim-site/_next/static/chunks/ff1a16fafef87110.js","/rorrim-site/_next/static/chunks/d2be314c3ece3fbe.js"],"OutletBoundary"]
+4:"$Sreact.suspense"
+:HL["/rorrim-site/_next/static/chunks/c807215206ffe15c.css","style"]
+0:{"buildId":"XPgAJcWSqjxlINzaVBkFr","rsc":["$","$1","c",{"children":[["$","$L2",null,{"skipIntro":true}],[["$","link","0",{"rel":"stylesheet","href":"/rorrim-site/_next/static/chunks/c807215206ffe15c.css","precedence":"next"}],["$","script","script-0",{"src":"/rorrim-site/_next/static/chunks/6873fe47e941cdb9.js","async":true}],["$","script","script-1",{"src":"/rorrim-site/_next/static/chunks/b90b5d97eeee8f64.js","async":true}],["$","script","script-2",{"src":"/rorrim-site/_next/static/chunks/0f1454b1b342caf9.js","async":true}]],["$","$L3",null,{"children":["$","$4",null,{"name":"Next.MetadataOutlet","children":"$@5"}]}]]}],"loading":null,"isPartial":false}
+5:null
