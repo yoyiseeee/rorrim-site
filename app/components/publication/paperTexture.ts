@@ -1,9 +1,13 @@
 import * as THREE from 'three';
-import { BOOK, PER_SIGNATURE, allPages, type Folio } from './binding';
+import { folio, type Folio } from './binding';
 import { compose, guides, type Proof } from './composition';
 import type { Journey } from './journey';
 
-export const FACE = 'RorrimBook';
+const FACE = 'RorrimBook';
+export function preloadFace() {
+  const name = `16px ${FACE}`;
+  return document.fonts.check(name) ? undefined : document.fonts.load(name);
+}
 export type PaperStyle = { proof: Proof; grid: boolean };
 
 export function pageTexture(page: Folio, run: Journey, style: PaperStyle, pixels = 4) {
@@ -48,64 +52,102 @@ function paint(ctx: CanvasRenderingContext2D, page: Folio, run: Journey, style: 
   }
 }
 
-// Each row holds one signature in reading order. This single small atlas
-// serves the 768 faces of both the exploded view and high-speed seeks.
-function sheetAtlas(run: Journey, style: PaperStyle) {
-  const canvas = document.createElement('canvas');
+// One group always contains whole recto/verso pairs. At speed, create only
+// the groups crossed by the reading head. A strip costs 128 KiB at 64px.
+export const STRIP_WIDTH = 8;
+const DETAIL_PIXELS = 14 * 1024 * 1024;
+const STRIP_LIMIT = 16;
+export function stripStart(page: Folio) {
+  return page.page - (page.page - 1) % STRIP_WIDTH;
+}
+
+function strip(pages: Folio[], run: Journey, style: PaperStyle) {
   const cell = 64;
-  canvas.width = PER_SIGNATURE * cell;
-  canvas.height = 2 * BOOK.signatures * cell;
+  const canvas = document.createElement('canvas');
+  canvas.width = cell * STRIP_WIDTH;
+  canvas.height = cell;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (const page of allPages()) {
-    const row = (page.side === 'R' ? BOOK.signatures : 0) + page.signature - 1;
-    ctx.setTransform(cell / page.width, 0, 0, cell / page.height, (page.local - 1) * cell, row * cell);
+  pages.forEach((page, i) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(i * cell, 0, cell, cell);
+    ctx.clip();
+    ctx.setTransform(cell / page.width, 0, 0, cell / page.height, i * cell, 0);
     paint(ctx, page, run, style);
-  }
+    ctx.restore();
+  });
   const map = new THREE.CanvasTexture(canvas);
   map.generateMipmaps = false;
   map.minFilter = THREE.LinearFilter;
   return map;
 }
 
-// Keep detailed maps only for exposed leaves. Small maps follow the real
-// page content during a fast seek instead of replacing it with white.
+function release(map: THREE.CanvasTexture) {
+  map.dispose();
+  // Safari may retain the backing store while an invisible mesh still
+  // references the texture. Release the CPU copy along with the GL copy.
+  map.image.width = map.image.height = 1;
+}
+
 export function textureCache(run: Journey) {
-  const cache = new Map<string, THREE.Texture>();
-  let atlas: THREE.CanvasTexture | undefined, style = '';
+  const detail = new Map<string, THREE.CanvasTexture>();
+  const strips = new Map<string, THREE.CanvasTexture>();
+  let pixels = 0;
   const empty = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   empty.needsUpdate = true;
+  function lookup(cache: typeof detail, key: string, create: () => THREE.CanvasTexture) {
+    const map = cache.get(key) ?? create();
+    cache.delete(key);
+    cache.set(key, map);
+    return map;
+  }
+  function evict(cache: typeof detail) {
+    const key = cache.keys().next().value!;
+    const map = cache.get(key)!;
+    const area = map.image.width * map.image.height;
+    cache.delete(key);
+    release(map);
+    return area;
+  }
+  function invalidate() {
+    detail.forEach(release);
+    strips.forEach(release);
+    detail.clear();
+    strips.clear();
+    pixels = 0;
+  }
   return {
-    atlas(settings: PaperStyle) {
-      const key = settings.proof + settings.grid;
-      if (!atlas || style !== key) {
-        atlas?.dispose();
-        atlas = sheetAtlas(run, settings);
-        style = key;
-      }
-      return atlas;
+    empty,
+    spread(pages: Folio[], style: PaperStyle) {
+      if (!style.grid && style.proof === 'blank') return empty;
+      const key = 'spread/' + pages.map(p => p.id).join(',') + style.proof + style.grid;
+      return lookup(strips, key, () => strip(pages, run, style));
     },
-    get(page: Folio, settings: PaperStyle) {
-      if (!settings.grid && settings.proof === 'blank') return empty;
-      const key = page.id + settings.proof + settings.grid;
-      let map = cache.get(key);
-      if (!map) {
-        map = new THREE.CanvasTexture(pageTexture(page, run, settings));
-        map.anisotropy = 4;
+    get(page: Folio, style: PaperStyle, fast = false) {
+      if (!style.grid && style.proof === 'blank') return empty;
+      const suffix = style.proof + style.grid;
+      if (fast) {
+        const first = stripStart(page);
+        return lookup(strips, page.side + first + suffix, () =>
+          strip(Array.from({length: STRIP_WIDTH}, (_, i) => folio(page.side, first + i)), run, style));
       }
-      cache.delete(key);
-      cache.set(key, map);
-      return map;
+      return lookup(detail, page.id + suffix, () => {
+        const canvas = pageTexture(page, run, style);
+        pixels += canvas.width * canvas.height;
+        const map = new THREE.CanvasTexture(canvas);
+        map.anisotropy = 2;
+        return map;
+      });
     },
-    trim(limit = 16) {
-      while (cache.size > limit) {
-        const key = cache.keys().next().value!;
-        cache.get(key)!.dispose();
-        cache.delete(key);
-      }
+    // A moving sheet can need both sides in addition to the resting
+    // spread. Never evict a texture that is still bound to a visible mesh.
+    trim(visible = 0) {
+      while (pixels > DETAIL_PIXELS && detail.size > visible) pixels -= evict(detail);
+      while (strips.size > STRIP_LIMIT) evict(strips);
     },
-    invalidate() { this.trim(0); atlas?.dispose(); atlas = undefined; },
-    dispose() { this.invalidate(); empty.dispose(); },
+    invalidate,
+    dispose() { invalidate(); empty.dispose(); },
   };
 }

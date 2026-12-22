@@ -10,6 +10,7 @@ import { GRID, type Proof } from './composition';
 import type { Journey } from './journey';
 import { mountReader, type Download } from './reader';
 import styles from './Publication.module.css';
+export { preloadFace } from './paperTexture';
 
 function getOpacity() {
   try { return readStoredSettings(localStorage.getItem(SETTINGS_STORAGE_KEY)).titleOpacity; }

@@ -26,7 +26,9 @@ export function Backdrop({ width, height }: { width: number; height: number }) {
   } as CSSProperties;
 
   useEffect(() => {
+    const host = scroller.current?.closest('[data-edition]');
     const move = (e: PointerEvent) => {
+      if (host?.hasAttribute('data-covered')) return;
       setResting(false);
       const x = INTRO_STAGE_CENTER.x + (e.clientX - width / 2) / scale;
       const y = INTRO_STAGE_CENTER.y + (e.clientY - height / 2) / scale;
@@ -38,7 +40,6 @@ export function Backdrop({ width, height }: { width: number; height: number }) {
       pointer.set(null);
       setResting(true);
     };
-    const host = scroller.current?.closest('[data-edition]');
     host?.addEventListener('book-align',straighten);
     window.addEventListener('pointermove', move);
     return () => {

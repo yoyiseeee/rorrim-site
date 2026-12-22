@@ -5,6 +5,27 @@ import { advanceFolds, advanceInk, createFoldField, DRAW_ORDER, foldArea, isUnfo
 import { boundFrame, createTransport, createViews, followLeaf, modelScale, focusScale, readingFrame, SIGNATURE_STARTS } from '../app/components/publication/readingMotion';
 import { sectionCuts, STATIONS } from '../app/components/publication/bindingMesh';
 import { stacks } from '../app/components/publication/paper';
+import { stripStart, STRIP_WIDTH } from '../app/components/publication/paperTexture';
+
+test('fast turns keep both sides together and every exposed wing fits one spread texture', () => {
+  for (const side of ['L','R'] as const) {
+    for (let leaf = 0; leaf < LEAVES; leaf++) {
+      const front = folio(side, leaf * 2 + 1);
+      const back = folio(side, front.page + 1);
+      const first = stripStart(front);
+      assert.equal(first, stripStart(back));
+      assert.ok(front.page >= first && back.page < first + STRIP_WIDTH);
+      assert.equal(folio(side, first + STRIP_WIDTH - 1).signature, front.signature);
+    }
+  }
+  for (let at = 0; at <= TURNS; at++) {
+    const spread = stacks(at, 3).surfaces.filter(s => !s.down);
+    assert.ok(spread.length <= STRIP_WIDTH);
+    for (const interval of exposed(at, 3)) {
+      assert.ok(spread.some(s => s.page.id === interval.id));
+    }
+  }
+});
 
 test('fixed framing, four alternating actions, short pages only move a clipped edge', () => {
   assert.equal(modelScale(1920,1080),1920/1070);

@@ -38,17 +38,13 @@ type LetterRun = {
   stillFrames: number;
 };
 
-export const IntroTitleLetters = memo(function IntroTitleLetters({ chapter, width, height, paintSize }: {
+export const IntroTitleLetters = memo(function IntroTitleLetters({ chapter, width, height }: {
   chapter: ChapterId;
   width: number;
   height: number;
-  paintSize: number;
 }) {
-  const left = (width - paintSize) / 2;
-  const top = (height - paintSize) / 2;
-
   return (
-    <svg className={styles.introLetterLayer} viewBox={`${left} ${top} ${paintSize} ${paintSize}`} data-intro-letter-layer aria-hidden="true">
+    <svg className={styles.introLetterLayer} viewBox={`0 0 ${width} ${height}`} data-intro-letter-layer aria-hidden="true">
       {getChapterLetters(chapter, width).map(({ glyph, path, inkScale, homeX, homeY }, index) => (
         <g key={index} data-intro-letter={glyph} transform={`translate(${homeX + width / 2} ${homeY + height / 2})`}>
           <path d={path} transform={`scale(${inkScale})`} />

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BOOK, LEAVES, PER_SIGNATURE, SPAN, TURNS } from './binding';
+import { BOOK, LEAVES, SPAN, TURNS, type Folio } from './binding';
+import { STRIP_WIDTH } from './paperTexture';
 import { PARTS, RANK } from './foldLayout';
 import { ease } from './readingMotion';
 import type { View } from './bookRenderer';
@@ -13,7 +14,7 @@ export function createExplosion() {
   const state = new THREE.InstancedBufferAttribute(new Float32Array(TURNS*3),3);
   pose.setUsage(THREE.DynamicDrawUsage);
   state.setUsage(THREE.DynamicDrawUsage);
-  PARTS.forEach((p,i) => desc.setXYZW(TURNS-1-RANK[i],p.leaf,p.width,p.slot,p.page.local-1));
+  PARTS.forEach((p,i) => desc.setXYZW(TURNS-1-RANK[i],p.leaf,p.width,p.slot,-1));
   geo.setAttribute('leaf',desc);
   geo.setAttribute('wing',pose);
   geo.setAttribute('sheet',state);
@@ -29,7 +30,8 @@ export function createExplosion() {
       uniform vec3 viewport;
       attribute vec4 leaf, wing;
       attribute vec3 sheet;
-      varying vec2 st, cell;
+      varying vec2 st;
+      varying float cell;
       varying float pick, along, fill, crease;
       void main() {
         float i = ${TURNS-1}.-float(gl_InstanceID);
@@ -58,14 +60,15 @@ export function createExplosion() {
         gl_Position = vec4(ndc,1.);
         fill = sheet.y;
         crease = sheet.z;
-        cell = vec2(leaf.w,leaf.z);
+        cell = leaf.w;
         st = uv;
       }`,
     fragmentShader: `
       uniform float amount, chosen;
       uniform vec3 viewport;
       uniform sampler2D atlas, page;
-      varying vec2 st, cell;
+      varying vec2 st;
+      varying float cell;
       varying float pick, along, fill, crease;
       void main(){
         float t = 1.-amount;
@@ -82,8 +85,8 @@ export function createExplosion() {
         float reveal = pick>.5 ? smoothstep(.16,.88,t) : smoothstep(.43,1.,t);
         vec3 color = vec3(white);
         if (reveal>0.) {
-          vec2 p = (cell+vec2(st.x,1.-st.y))/vec2(${PER_SIGNATURE}.,${2*BOOK.signatures}.);
-          vec3 ink = pick>.5 ? texture2D(page,st).rgb : texture2D(atlas,vec2(p.x,1.-p.y)).rgb;
+          vec2 p = vec2((cell + clamp(st.x,.0078125,.9921875)) / ${STRIP_WIDTH}., st.y);
+          vec3 ink = pick>.5 ? texture2D(page,st).rgb : cell<0. ? vec3(1.) : texture2D(atlas,p).rgb;
           color = mix(color,ink,reveal);
         }
         if (chosen>=0. && pick<.5) color = mix(color,vec3(1.),smoothstep(.01,.34,t));
@@ -94,7 +97,14 @@ export function createExplosion() {
   mesh.frustumCulled = false;
   mesh.renderOrder = 2;
   mesh.visible = false;
-  function update(view: View, atlas: THREE.Texture, chosen: THREE.Texture, pixelRatio: number) {
+  let previous: Folio[] | undefined;
+  function update(view: View, atlas: THREE.Texture, spread: Folio[], chosen: THREE.Texture, pixelRatio: number) {
+    if (spread !== previous) {
+      previous = spread;
+      PARTS.forEach((part,i) => desc.setW(TURNS-1-RANK[i],
+        spread.findIndex(p => p.side === part.side && p.leaf === part.leaf)));
+      desc.needsUpdate = true;
+    }
     const { wings, ink } = view.folds;
     for (let i=0;i<PARTS.length;i++) {
       const p = wings[i];

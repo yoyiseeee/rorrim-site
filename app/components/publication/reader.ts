@@ -1,9 +1,9 @@
 import { Quaternion, Vector3 } from 'three';
 import { BOOK, PAGES, PER_SIGNATURE, TURNS, exposed, pad } from './binding';
 import { createBookRenderer, type View } from './bookRenderer';
-import { advanceFolds, advanceInk, arrayLayout, createFoldField, foldArea, isUnfolded, PARTS, pickWing, wingCenter } from './foldLayout';
+import { advanceFolds, advanceInk, createFoldField, foldArea, isUnfolded, PARTS, pickWing, wingCenter } from './foldLayout';
 import { flatRenderer } from './flatRenderer';
-import { FACE } from './paperTexture';
+import { preloadFace } from './paperTexture';
 import { boundFrame, clamp, createTransport, createViews, ease, focusScale, followLeaf, modelScale,
   IDLE_MS, SPIN_ZOOM, STATIC_ZOOM, REST_ZOOM, type Mode } from './readingMotion';
 import type { Journey } from './journey';
@@ -71,7 +71,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   let hover = -1, scrubbing = false;
   let activeSlot = -1, hoverX = -1, hoverY = -1, crossingTimer = 0;
   let drag: { id: number; x: number; y: number; pan: boolean; moved: boolean; slot: number } | undefined;
-  let raf = 0, last = 0;
+  let raf = 0, last = 0, lastMask = -1, painted = false;
   const animate = () => { if (!raf) raf = requestAnimationFrame(tick); };
   function idle() {
     window.clearTimeout(idleTimer);
@@ -192,11 +192,12 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
       if (!pages.active) focusX = destinationX;
     }
     modes.advance(dt, reduced, front && !pages.active);
+    const wasExploded = view.explosion > 0;
     view.focus = modes.focus;
     view.explosion = modes.explosion;
     if (!modes.active) view.selected = -1;
     view.shade = damp(view.shade, Number(shadows.checked), 55);
-    if (view.selected<0) {
+    if (view.selected<0 && (wasExploded || view.explosion > 0)) {
       const changed = advanceFolds(view.folds,activeSlot,dt,reduced || view.explosion===0);
       // Let the fold settle before updating the readout. Otherwise a
       // stationary cursor can appear to choose a dozen passing pages.
@@ -212,9 +213,13 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     const share = Math.max(0,1-focus-explosion);
     view.zoom = 1 + share*(modelZoom-1);
     view.scale = view.selected >= 0 ? focusScale(w,h)
-      : modelScale(w,h)*modelZoom*share + focusScale(w,h)*focus + arrayLayout(w,h).scale*explosion;
+      : modelScale(w,h)*modelZoom*share + focusScale(w,h)*focus + view.folds.grid.scale*explosion;
     const mask = view.selected >= 0 ? ease(focus/.34) : ease(focus);
-    canvas.style.setProperty('--paper-mask', String(mask));
+    if (lastMask !== mask) {
+      canvas.style.setProperty('--paper-mask', String(mask));
+      root.toggleAttribute('data-covered', mask === 1);
+      lastMask = mask;
+    }
     // Wait for the lift before following a landing. In a fast run keep
     // the camera still, then follow the final leaf once on release.
     if (pages.active && !pages.running && pages.target !== followStart) {
@@ -227,6 +232,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     view.panX = panX - center * view.scale;
     view.panY = panY;
     renderer.render(view);
+    painted = true;
     publish();
     Object.assign(canvas.dataset, {
       scale: view.scale, zoom: view.zoom, rotation: view.attitude.angleTo(identity),
@@ -257,7 +263,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     reverse = delta < 0;
     opening = false;
     pages.step(delta, hold);
-    webgl?.prepareLanding(pages.at, pages.target);
+    webgl?.prepareLanding(pages.at, pages.target, modes.mode === 'focus');
     follow();
   }
   function seek(target: number, signature = false) {
@@ -267,7 +273,7 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     reverse = false;
     opening = signature || target === 0;
     pages.seek(target);
-    webgl?.prepareLanding(pages.at, pages.target);
+    webgl?.prepareLanding(pages.at, pages.target, modes.mode === 'focus');
     follow();
   }
   function extract(slot: number) {
@@ -284,7 +290,10 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
     if (!pages.hold) return;
     const wasRunning = pages.running;
     pages.release();
-    if (wasRunning) follow();
+    if (wasRunning) {
+      webgl?.prepareLanding(pages.at, pages.target, modes.mode === 'focus');
+      follow();
+    }
     animate();
   }
   function key(e: KeyboardEvent) {
@@ -465,26 +474,30 @@ export function mountReader(root: HTMLElement, canvas: HTMLCanvasElement, axis: 
   }, options);
   window.addEventListener('blur', () => { releaseKey(); stopScrub(); leaveFolds(); }, options);
   window.addEventListener('resize', resize, options);
-  canvas.addEventListener('webglcontextrestored', animate, options);
+  canvas.addEventListener('webglcontextrestored', () => { renderer.invalidate(); animate(); }, options);
   distance();
   if (startExploded) {
     faceFront();
     changeMode('exploded');
     modes.advance(0,true,true);
   }
-  let warm = 0;
-  void document.fonts.load(`16px ${FACE}`).then(() => {
-    if (abort.signal.aborted) return;
+  void preloadFace()?.then(() => {
+    if (abort.signal.aborted || !painted) return;
     renderer.invalidate();
     animate();
-    if (webgl) warm = window.setTimeout(() => webgl.prepare(view), 120);
-  });
+  }).catch(() => { /* Keep the same fallback face as the controls. */ });
   return () => {
     window.clearTimeout(crossingTimer);
-    window.clearTimeout(warm);
     window.clearTimeout(idleTimer);
     cancelAnimationFrame(raf);
     abort.abort();
     renderer.dispose();
+    // Esc removes the canvas. A React development remount can reuse it.
+    queueMicrotask(() => {
+      if (!canvas.isConnected) {
+        context?.getExtension('WEBGL_lose_context')?.loseContext();
+        canvas.width = canvas.height = 1;
+      }
+    });
   };
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BOOK, PER_SIGNATURE } from './binding';
+import { STRIP_WIDTH } from './paperTexture';
 
 // Evaluate cover, underside and cut edges on the same 5 mm stations.
 // Beyond the 100 mm fore-edge only the long leaves support the outer wing.
@@ -56,7 +57,7 @@ export function paperMaterial(layers: THREE.Vector3[], moving: THREE.Vector4, co
       front: { value: null }, back: { value: null }, layers: { value: layers }, moving: { value: moving },
       shade: { value: 1 }, reveal: { value: 1 },
       contact: { value: contact },
-      cell: { value: new THREE.Vector2(-1, -1) },
+      cell: { value: -1 },
       sizeMM: { value: 300 }, direction: { value: 1 }, turn: { value: -1 }, underside: { value: 0 }, rise: { value: 0 }, wing: { value: 0 },
     },
     vertexShader: `
@@ -73,7 +74,7 @@ export function paperMaterial(layers: THREE.Vector3[], moving: THREE.Vector4, co
       }`,
     fragmentShader: `
       uniform sampler2D front, back;
-      uniform vec2 cell;
+      uniform float cell;
       uniform vec3 layers[8];
       uniform vec4 moving, contact;
       uniform float sizeMM, direction, turn, underside, rise, shade, reveal;
@@ -82,7 +83,7 @@ export function paperMaterial(layers: THREE.Vector3[], moving: THREE.Vector4, co
       float occlusion(vec3 s) {
         float above = s.z - pt.z;
         float edge = max(s.x-pt.x,pt.x-s.y);
-        if (above < .055 || edge < 0.) return 0.;
+        if (above < .055 || edge < 0. || edge > 32.) return 0.;
         float strength = .17 + .095 * exp(-above * 1.7);
         return strength * exp(-edge / (1.6 + min(4., above*.22)));
       }
@@ -90,12 +91,14 @@ export function paperMaterial(layers: THREE.Vector3[], moving: THREE.Vector4, co
         float u = direction > 0. ? st.x : 1.-st.x;
         bool flip = turn >= 0. && (gl_FrontFacing != (direction > 0.));
         vec2 tex = vec2(flip ? 1.-u : u, st.y);
-        if (cell.x >= 0.) {
-          vec2 sampleAt = (cell + vec2(flip ? 1. : 0., 0.) + vec2(tex.x,1.-tex.y))
-                        / vec2(${PER_SIGNATURE}.,${BOOK.signatures * 2}.);
-          tex = vec2(sampleAt.x, 1.-sampleAt.y);
+        if (cell >= 0.) {
+          tex.x = (cell + (flip ? 1. : 0.) + clamp(tex.x,.0078125,.9921875)) / ${STRIP_WIDTH}.;
         }
         vec3 ink = flip ? texture2D(back,tex).rgb : texture2D(front,tex).rgb;
+        if (shade <= 0.) {
+          gl_FragColor = vec4(mix(vec3(1.),ink,reveal),1.);
+          return;
+        }
         float x = st.x * sizeMM;
         float d = min(min(x,sizeMM-x),150.-abs(pt.y));
         float ao = 0.;

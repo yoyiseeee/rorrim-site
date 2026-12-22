@@ -10,6 +10,14 @@ import { pageTexture } from './paperTexture';
 export function flatRenderer(canvas: HTMLCanvasElement, run: Journey) {
   const ctx = canvas.getContext('2d')!;
   const cache = new Map<string, HTMLCanvasElement>();
+  function release(key: string) {
+    const image = cache.get(key)!;
+    image.width = image.height = 1;
+    cache.delete(key);
+  }
+  function reset() {
+    for (const key of cache.keys()) release(key);
+  }
   function unfold(view: View) {
     const { width, height, scale, explosion: t, gap } = view;
     for (const i of DRAW_ORDER) {
@@ -47,9 +55,10 @@ export function flatRenderer(canvas: HTMLCanvasElement, run: Journey) {
     render(view: View) {
       const { width, height, scale, panX, panY, gap, at } = view;
       const ratio = Math.min(2, devicePixelRatio);
-      canvas.width = Math.floor(width * ratio);
-      canvas.height = Math.floor(height * ratio);
-      ctx.scale(ratio, ratio);
+      if (canvas.width !== Math.floor(width * ratio)) canvas.width = Math.floor(width * ratio);
+      if (canvas.height !== Math.floor(height * ratio)) canvas.height = Math.floor(height * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
       if (view.explosion > 0) return unfold(view);
       ctx.translate(width / 2 + panX, height / 2 + panY);
       ctx.scale(scale, scale);
@@ -57,7 +66,7 @@ export function flatRenderer(canvas: HTMLCanvasElement, run: Journey) {
         const page = folio(s.id[0] === 'L' ? 'L' : 'R', Number(s.id.slice(1)));
         const key = s.id + view.proof + view.grid;
         if (!cache.has(key)) {
-          if (cache.size > 10) cache.clear();
+          if (cache.size >= 12) release(cache.keys().next().value!);
           cache.set(key, pageTexture(page, run, view, 2));
         }
         const spine = (page.side === 'L' ? -1 : 1) * (SPAN + gap) / 2;
@@ -73,7 +82,7 @@ export function flatRenderer(canvas: HTMLCanvasElement, run: Journey) {
         ctx.restore();
       }
     },
-    invalidate: () => cache.clear(),
-    dispose: () => cache.clear(),
+    invalidate: reset,
+    dispose: reset,
   };
 }

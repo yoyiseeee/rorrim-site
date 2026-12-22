@@ -18,6 +18,7 @@
 .ending[data-hover] { cursor: pointer; }
 .ending[data-drag] { cursor: grabbing; }
 .ending[aria-busy] { cursor: progress; }
+.ending[data-covered] > section { visibility: hidden; }
 .book {
   position: absolute;
   inset: 0;

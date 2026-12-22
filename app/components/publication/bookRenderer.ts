@@ -5,7 +5,7 @@ import { PARTS, type FoldField } from './foldLayout';
 import { ease } from './readingMotion';
 import type { Journey } from './journey';
 import { bend, COLUMNS, ROWS, stacks, hingeRise } from './paper';
-import { textureCache, type PaperStyle } from './paperTexture';
+import { stripStart, textureCache, type PaperStyle } from './paperTexture';
 import { paperMaterial } from './materials';
 import { createBinding } from './bindingMesh';
 
@@ -17,6 +17,7 @@ export type View = PaperStyle & {
 
 export const CAMERA_DISTANCE = 1450;
 const PIVOT = LEAVES * BOOK.caliper / 2;
+const MAX_SCREEN_PIXELS = 4 * 1024 * 1024;
 
 export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, context: WebGL2RenderingContext) {
   // A dev remount can reuse the context after a canvas texture upload.
@@ -51,27 +52,35 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     return papers[i];
   }
 
-  // Upload one final-resolution surface per frame during a long jump.
-  // Waiting until landing uploads an entire spread on the last frame.
+  // Spread the final texture uploads across the approach, including the
+  // deceleration after releasing an arrow key. The locked reader never
+  // exposes the bottom of a stack.
   let landing: Folio[] = [];
-  function prepareLanding(at: number, target: number) {
+  function prepareLanding(at: number, target: number, locked: boolean) {
     landing = [];
-    if (Math.abs(at - target) < 12) return;
+    if (at === target) return;
     const { surfaces, turning } = stacks(target - .5 * Math.sign(target - at), 0);
-    for (const surface of surfaces) landing.push(surface.page);
+    for (const surface of surfaces) {
+      if (!locked || !surface.down) landing.push(surface.page);
+    }
     for (const leaf of turning) {
       landing.push(folio(leaf.side, 2 * leaf.index + 1), folio(leaf.side, 2 * leaf.index + 2));
     }
   }
 
-  let oldW = 0, oldH = 0;
+  let oldW = 0, oldH = 0, oldDpr = 0;
+  let lastModel = '';
+  const planes: (string | undefined)[] = [];
+  let spreadAt = -1;
+  let spread: Folio[] = [];
   function render(view: View) {
     const { width, height, at, gap, band, scale } = view;
-    if (width !== oldW || height !== oldH) {
-      renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(7200000 / (width * height))));
-      renderer.setSize(width, height, false);
+    if (width !== oldW || height !== oldH || oldDpr !== devicePixelRatio) {
+      const ratio = Math.min(devicePixelRatio, 2, Math.sqrt(MAX_SCREEN_PIXELS / (width * height)));
+      renderer.setDrawingBufferSize(width, height, ratio);
       oldW = width;
       oldH = height;
+      oldDpr = devicePixelRatio;
     }
     // The central 400 × 300 rectangle is the reference plane at every
     // rotation. No projected extents or page counts enter the lens equation.
@@ -96,16 +105,32 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     const reveal = picking ? ease((.66-view.explosion)/.34) : 1;
     model.visible = !exploded.mesh.visible || (picking && view.explosion <= .66);
     if (exploded.mesh.visible) {
-      const atlas = textures.atlas(view);
-      exploded.update(view, atlas, picking ? textures.get(PARTS[view.selected].page,view) : atlas, renderer.getPixelRatio());
+      // The line drawing needs no printed pages. During the morph only
+      // the visible spread carries ink, or just the wing being lifted.
+      const showInk = !picking && view.explosion < .57;
+      if (showInk && spreadAt !== Math.round(at)) {
+        spreadAt = Math.round(at);
+        spread = stacks(spreadAt, 0).surfaces.filter(s => !s.down).map(s => s.page);
+      }
+      const atlas = showInk ? textures.spread(spread, view) : textures.empty;
+      const chosen = picking ? textures.get(PARTS[view.selected].page,view) : textures.empty;
+      exploded.update(view, atlas, spread, chosen, renderer.getPixelRatio());
     }
     if (!model.visible) {
+      lastModel = '';
+      renderer.render(scene, camera);
+      textures.trim();
+      return;
+    }
+    // Orbit, pan and the camera projection are independent of page geometry.
+    const modelKey = [at, gap, band, scale, view.shade, view.focus, reveal, view.proof, view.grid].join('/');
+    if (modelKey === lastModel && !exploded.mesh.visible) {
       renderer.render(scene, camera);
       return;
     }
+    lastModel = modelKey;
     const { blocks, surfaces, turning } = stacks(at, gap, band);
     const fast = band > 1.1;
-    const atlas = fast ? textures.atlas(view) : undefined;
     if (fast && landing.length) renderer.initTexture(textures.get(landing.pop()!, view));
     binding.update(blocks,gap,view.shade,scale,view.focus);
     for (const layer of layers) layer.set(0, 0, -100);
@@ -113,18 +138,23 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     restingEdge.set(0, 0, 0, 0);
     let n = 0, top = 0;
     for (const s of surfaces) {
+      if (s.down && view.focus === 1) continue;
       const mesh = surface(n++);
       const u = mesh.material.uniforms;
       const p = mesh.geometry.attributes.position;
       const dir = Math.sign(s.edge - s.spine);
       if (!s.down) layers[top++].set(s.start, s.end, s.z);
-      for (let row = 0, i = 0; row <= ROWS; row++) {
-        for (let col = 0; col <= COLUMNS; col++) {
-          p.setXYZ(i++, s.spine + (s.edge - s.spine) * col / COLUMNS,
-            BOOK.height * (0.5 - row / ROWS), s.z);
+      const plane = `${s.spine}/${s.edge}/${s.z}`;
+      if (planes[n-1] !== plane) {
+        planes[n-1] = plane;
+        for (let row = 0, i = 0; row <= ROWS; row++) {
+          for (let col = 0; col <= COLUMNS; col++) {
+            p.setXYZ(i++, s.spine + (s.edge - s.spine) * col / COLUMNS,
+              BOOK.height * (0.5 - row / ROWS), s.z);
+          }
         }
+        p.needsUpdate = true;
       }
-      p.needsUpdate = true;
       u.sizeMM.value = s.page.width;
       u.shade.value = view.shade;
       u.reveal.value = reveal;
@@ -134,11 +164,12 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
       u.underside.value = Number(s.down);
       u.turn.value = -1;
       u.direction.value = s.down ? -dir : dir;
-      u.cell.value.set(atlas ? s.page.local - 1 : -1, s.page.signature - 1 + (s.page.side === 'R' ? BOOK.signatures : 0));
-      u.front.value = u.back.value = atlas ?? textures.get(s.page, view);
+      u.cell.value = fast ? s.page.page - stripStart(s.page) : -1;
+      u.front.value = u.back.value = textures.get(s.page, view, fast);
     }
     for (const leaf of turning) {
       const mesh = surface(n++);
+      planes[n-1] = undefined;
       const u = mesh.material.uniforms;
       const p = mesh.geometry.attributes.position;
       const page = folio(leaf.side, leaf.index * 2 + 1);
@@ -152,9 +183,9 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
       u.wing.value = ease(leaf.t);
       u.underside.value = 0;
       u.turn.value = leaf.t;
-      u.cell.value.set(atlas ? page.local - 1 : -1, page.signature - 1 + (page.side === 'R' ? BOOK.signatures : 0));
-      u.front.value = atlas ?? textures.get(page, view);
-      u.back.value = atlas ?? textures.get(folio(leaf.side, page.page + 1), view);
+      u.cell.value = fast ? page.page - stripStart(page) : -1;
+      u.front.value = textures.get(page, view, fast);
+      u.back.value = fast ? u.front.value : textures.get(folio(leaf.side, page.page + 1), view);
       if (!fast || turning.length === 1) {
         const start = p.getX(0), top = p.getX(COLUMNS), bottom = p.getX(p.count - 1);
         const end = (top + bottom) * .5;
@@ -170,13 +201,12 @@ export function createBookRenderer(canvas: HTMLCanvasElement, run: Journey, cont
     }
     for (let i = n; i < papers.length; i++) papers[i].visible = false;
     renderer.render(scene, camera);
-    textures.trim(20);
+    textures.trim(fast ? 0 : n + turning.length);
   }
   return {
     render,
     prepareLanding,
-    invalidate() { textures.invalidate(); },
-    prepare(view: View) { renderer.initTexture(textures.atlas(view)); },
+    invalidate() { lastModel = ''; textures.invalidate(); },
     dispose() {
       exploded.dispose();
       for (const mesh of papers) {

@@ -728,14 +728,10 @@
   pointer-events: none;
 }
 
-.introChapterArtwork img {
-  filter: brightness(0) invert(1);
-}
-
 .introLetterLayer {
   position: absolute;
   inset: 0;
-  display: none;
+  display: block;
   width: 100%;
   height: 100%;
   overflow: visible;
@@ -743,14 +739,10 @@
   pointer-events: none;
 }
 
-.introScene[data-intro-letter-phase="scattered"] .introLetterLayer,
-.introScene[data-intro-letter-phase="returning"] .introLetterLayer {
-  display: block;
-}
-
+/* The simulation already includes the title's release angle in every glyph. */
 .introScene[data-intro-letter-phase="scattered"] .introChapterArtwork,
 .introScene[data-intro-letter-phase="returning"] .introChapterArtwork {
-  visibility: hidden;
+  transform: none !important;
 }
 
 .introChapterHotspot:disabled,

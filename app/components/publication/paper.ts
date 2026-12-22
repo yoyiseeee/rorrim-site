@@ -60,6 +60,10 @@ export function stacks(at: number, gap: number, band = 1) {
 
 export const COLUMNS = 60;
 export const ROWS = 14;
+const curl = Float64Array.from({ length: COLUMNS }, (_, col) => {
+  const u = (col + .5) / COLUMNS;
+  return .68 * (1 - 2 * u) - .16 * Math.sin(u * Math.PI);
+});
 
 // Integrate unit tangents from spine to fore-edge. Every horizontal strip
 // retains its exact paper length as it arches, including the short leaves.
@@ -67,20 +71,21 @@ export function bend(leaf: Turning, gap: number, vertices: Float32Array) {
   const { side, index, t } = leaf;
   const { spine, edge } = position(side, index, false, gap);
   const step = (edge - spine) / COLUMNS;
+  const lag = .19 * Math.sin(Math.PI * t);
   const baseZ = BOOK.caliper * ((LEAVES - index) * (1 - t) + (index + 1) * t);
   for (let row = 0, k = 0; row <= ROWS; row++) {
     const v = row / ROWS;
     // Preserve the original hinge direction. A small phase lag lets the
     // corner lead the sheet as its outer edge curls and settles.
-    const phase = t + 0.19 * (v - 0.5) * Math.sin(Math.PI * t);
+    const phase = t + (v - 0.5) * lag;
     const lift = Math.sin(Math.PI * phase);
     let x = spine, z = baseZ;
     for (let col = 0; col <= COLUMNS; col++) {
       vertices[k++] = x;
       vertices[k++] = BOOK.height * (0.5 - v);
       vertices[k++] = z;
-      const u = (col + 0.5) / COLUMNS;
-      const theta = phase * Math.PI + lift * (0.68 * (1 - 2 * u) - 0.16 * Math.sin(u * Math.PI));
+      if (col === COLUMNS) break;
+      const theta = phase * Math.PI + lift * curl[col];
       x += step * Math.cos(theta);
       z += Math.abs(step) * Math.sin(theta);
     }

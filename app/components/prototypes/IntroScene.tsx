@@ -23,7 +23,6 @@ import {
   type MouseEvent,
 } from 'react';
 import { assetPath } from '../../utils/assetPath';
-import { ChapterImage, preloadChapterImage } from './ChapterImage';
 import { IntroTitleLetters, useIntroTitleLetters } from './IntroTitleLetters';
 import { INTRO_SCROLL_RANGE, useIntroLoop } from './useIntroLoop';
 import { useIntroPan, type IntroCamera } from './useIntroPan';
@@ -64,7 +63,6 @@ const TITLE_FADE = 0.32;
 const COPY_START = TITLE_START + (INTRO_TITLES.length - 1) * TITLE_STAGGER + TITLE_FADE;
 const ENTER_PLAY_RESET_SECONDS = 0.66;
 const ENTER_PLAY_CENTER_SECONDS = 0.36;
-const TITLE_IMAGES = INTRO_TITLES.map(({ edge }) => assetPath(edge.chapter.src));
 const NO_PAN = { x: 0, y: 0 };
 
 type Point = { x: number; y: number };
@@ -163,7 +161,7 @@ export default function IntroScene({
   const restingRef = useRef(false);
   const pointerOnArtwork = useMotionValue<Point | null>(null);
   const { x: panX, y: panY, backdropX, backdropY, move: panTo, stop: stopPan } = useIntroPan();
-  const [imagesReady, setImagesReady] = useState(false);
+  const [entered, setEntered] = useState(false);
   const [copyVisible, setCopyVisible] = useState(false);
   const revealCopy = useCallback(() => setCopyVisible(true), []);
   const [explanation, setExplanation] = useState<IntroExplanation | null>(null);
@@ -509,13 +507,8 @@ export default function IntroScene({
   }, [interactive, resting]);
 
   useEffect(() => {
-    let current = true;
-    void Promise.all(TITLE_IMAGES.map(preloadChapterImage)).then(() => {
-      if (current) setImagesReady(true);
-    });
-    return () => {
-      current = false;
-    };
+    const frame = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const handleFocus = (event: FocusEvent<HTMLElement>) => {
@@ -583,7 +576,7 @@ export default function IntroScene({
     updatePointerOnArtwork();
   };
 
-  const animation = imagesReady ? 'shown' : 'hidden';
+  const animation = entered ? 'shown' : 'hidden';
   const followingPointer = isPresent && !explanation && !returning && !resting;
   const stageStyle = {
     width: stageWidth,
@@ -711,7 +704,7 @@ export const IntroArtworkUnit = memo(function IntroArtworkUnit({
 }) {
   const offset = index * INTRO_UNIT_HEIGHT;
   const leaving = starting && !current;
-  const imagesReady = animation === 'shown';
+  const entered = animation === 'shown';
   return (
     <div
       className={styles.introUnit}
@@ -751,21 +744,21 @@ export const IntroArtworkUnit = memo(function IntroArtworkUnit({
             tabIndex={current ? 0 : -1}
             disabled={starting}
             style={{ left: INTRO_RABBIT_HOLE.x, top: INTRO_RABBIT_HOLE.y }}
-            initial={imagesReady ? false : { opacity: 0 }}
+            initial={entered ? false : { opacity: 0 }}
             animate={{ opacity: leaving ? 0 : 1 }}
             transition={{ duration: TITLE_FADE, ease: 'easeOut' }}
           />
         </>
       )}
 
-      {showChapters && INTRO_TITLES.map(({ edge, center, width, height, paintSize }, order) => {
+      {showChapters && INTRO_TITLES.map(({ edge, center, width, height }, order) => {
         return (
           <motion.div
             key={edge.chapter.id}
             className={styles.introChapterMotion}
-            style={{ left: center.x, top: center.y, width: paintSize, height: paintSize }}
+            style={{ left: center.x, top: center.y, width, height }}
             data-intro-chapter={edge.chapter.id}
-            initial={imagesReady ? false : 'hidden'}
+            initial={entered ? false : 'hidden'}
             animate={leaving ? { opacity: 0, transition: { duration: TITLE_FADE } } : animation}
             variants={introVariants}
             custom={TITLE_START + order * TITLE_STAGGER}
@@ -776,7 +769,6 @@ export const IntroArtworkUnit = memo(function IntroArtworkUnit({
               center={{ x: center.x, y: center.y + offset }}
               width={width}
               height={height}
-              paintSize={paintSize}
               lettersActive={lettersActive}
               pointer={pointer}
               interactive={interactive}
@@ -837,7 +829,6 @@ function IntroChapterTitle({
   center,
   width,
   height,
-  paintSize,
   lettersActive,
   pointer,
   interactive,
@@ -850,7 +841,6 @@ function IntroChapterTitle({
   center: Point;
   width: number;
   height: number;
-  paintSize: number;
   lettersActive: boolean;
   pointer: MotionValue<Point | null>;
   interactive: boolean;
@@ -895,9 +885,8 @@ function IntroChapterTitle({
     <>
       <div className={styles.introChapterVisual} aria-hidden="true">
         <motion.span className={styles.introChapterArtwork} data-intro-artwork style={{ width, height, rotate: rotation }}>
-          <ChapterImage src={chapter.src} label={chapter.label} />
+          <IntroTitleLetters chapter={chapter.id} width={width} height={height} />
         </motion.span>
-        {!artworkOnly && <IntroTitleLetters chapter={chapter.id} width={width} height={height} paintSize={paintSize} />}
       </div>
       {!artworkOnly && <button
         type="button"

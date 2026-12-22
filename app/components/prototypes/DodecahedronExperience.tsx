@@ -16,7 +16,8 @@ import type { PentagonPoint } from './pentagonPatchTopology';
 import styles from './InfiniteNodeMapPrototype.module.css';
 
 const getViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
-const Publication = dynamic(() => import('../publication/Publication'), {
+const loadPublication = () => import('../publication/Publication');
+const Publication = dynamic(loadPublication, {
   ssr: false, loading: () => <div style={{ position: 'fixed', inset: 0, background: 'black' }} />,
 });
 
@@ -40,6 +41,27 @@ function MountedExperience({ skipIntro }: { skipIntro: boolean }) {
   const lastMouse = useRef<PentagonPoint | null>(null);
   const [initialCell] = useState(() => (skipIntro && parseRabbitHoleAddress(new URLSearchParams(window.location.search).get('hole'))) ||
     getDodecahedronMapCell(0));
+
+  useEffect(() => {
+    // Fetch the reader code after the Intro reveal. Do not mount WebGL,
+    // compose a book or load the PDF engine until they are requested.
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (skipIntro || connection?.saveData || connection?.effectiveType?.includes('2g')) return;
+    let idle = 0;
+    const prepare = () => {
+      if (!document.hidden) void loadPublication()
+        .then(({ preloadFace }) => preloadFace())
+        .catch(() => { /* Opening the reader can retry after a network failure. */ });
+    };
+    const timer = window.setTimeout(() => {
+      if ('requestIdleCallback' in window) idle = window.requestIdleCallback(prepare);
+      else prepare();
+    }, 2500);
+    return () => {
+      clearTimeout(timer);
+      if (idle) window.cancelIdleCallback(idle);
+    };
+  }, [skipIntro]);
 
   useEffect(() => {
     const updateViewport = () => setViewport(getViewport());
